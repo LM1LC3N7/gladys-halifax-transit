@@ -1,61 +1,188 @@
-# Demo Devices Template
+# Halifax Bus & Ferry
 
-This is the user documentation of the integration. Gladys re-hosts this file
-and shows a permanent **Documentation** link to it in the Configuration screen
-(in the user's language, with English as the fallback) — it is when
-configuring that the user needs it most. Keep the short onboarding hints in
-the `section` blocks of the manifest `config_schema`; put the long
-step-by-step (screenshots, troubleshooting…) here.
+The **next bus and ferry departures** in real time and the **status of the
+two harbour ferries** (Alderney and Woodside) near your home in Halifax (Nova
+Scotia), in Gladys.
 
-## What you get
+Unofficial integration: it is not affiliated with, nor endorsed by, Halifax
+Transit or the Halifax Regional Municipality. It carries no logo of theirs:
+the Open Government Licence – Halifax grants no right to the names, crests,
+logos or other official marks of the municipality. "Halifax" in the device
+names is the city.
 
-Six demo devices show up after installation: a weather station (real data
-from Open-Meteo), a switch, a dimmable light, a smart plug with power
-metering, a motion sensor and a camera.
+**Contains information licenced under the Open Government Licence—Halifax**
+([the licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence)).
 
-## Configuration
+It was tested against the live feeds of the municipality, never in a real
+home: tell us on the Gladys forum how it behaves for you.
 
-1. Open the **Configuration** tab of the integration.
-2. Set the **latitude** and **longitude** the demo weather station should
-   observe (they default to Paris), and pick your temperature unit.
-   The **refresh interval** sets how often the weather station and the
-   plug's power are read: every 5 minutes by default, every minute at most.
-3. Save: the devices appear in the **Discovery** tab, ready to be added.
+## Get started in 3 steps
 
-The **Prefer the local connection** toggle drives the demo plug: it reports
-the channel it actually uses as a badge (local or cloud), with an orange dot
-when it runs degraded (local refused, cloud fallback).
+No technical knowledge is needed, and no account: there is **nothing to
+create, no key**.
 
-## Actions
+1. **Check the address of your house in Gladys**: _Settings → Houses_. The
+   house must have a position on the map. The integration uses it to find the
+   stops near you. The position stays in your Gladys.
+2. **Install the integration** from the integration catalog, and accept the
+   access to the house location. Open its configuration page and press
+   **Save**, without filling anything in.
+3. Open the **Discover** tab of the integration. The 3 stops closest to your
+   home are offered there, with their name and the direction of their routes,
+   e.g. "Halifax – Lemarchant St Before University Ave (10A → …)", as well as
+   the **Halifax – Ferries** device. Press **Add** on each one you want.
 
-- **Test the weather provider** — performs a live request to Open-Meteo and
-  shows the current temperature and humidity under the button.
-- **Identify a device** — pick one of your devices in the list and it will
-  signal itself (the demo light "blinks" in the logs).
+That's it. You now get the **next departures** at each stop and the status of
+the ferries.
+
+The message at the top of the configuration page tells you what to do next.
+For example: "Ready: 3 stops and the lines to add. Open the Discover tab…".
+Once the devices are added, it ends with the attribution the data licence
+asks for.
+
+Device names start with **Halifax –**, so they are easy to find in the device
+list of Gladys. You can rename them freely in Gladys.
+
+### Showing the departures on the dashboard
+
+1. Open the dashboard, then press **Edit**.
+2. Add a widget and choose **Halifax departures**.
+3. Choose the stop, then save.
+
+The **Ferry status** widget is added the same way.
+
+Departures tracked in real time are green. Scheduled times carry a **~** and
+are grey: "~12 min" means "scheduled in 12 minutes".
+
+## Where the departures come from
+
+- **Buses and ferries**: the real-time predictions of the municipality
+  (GTFS-Realtime, open, no key, HTTPS), read once a minute for all your stops
+  at once. They are rebuilt about every 15 seconds; the integration never
+  reads them more often than every 30 seconds.
+- **Directions and stop descriptions**: the headsign the real-time feed gives
+  each trip, and Transitous, a free community service, asked about once a day
+  per stop (a restart of the integration asks again).
+- **Ferry status**: the service alerts of the municipality, read every 2
+  minutes.
+
+When the server answers with an error, is overloaded (HTTP 429, 5xx) or does
+not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
+hours, or longer if the server asks for it (`Retry-After`, capped at 6
+hours). This pause survives a restart of the integration. One failed read
+changes nothing on the devices; after 3 failed reads in a row (or 5 minutes),
+they show 999 and an empty route (stops), `Unknown` (ferries) and “No data
+right now” in the summary, and the status line of the integration says when
+the next try is, until the next good read. The widgets and the scene actions
+say it too.
+
+**The feeds may be withdrawn.** The municipality may add, delete or modify
+its data sets without notice, or restrict access to them. If a feed
+disappears (HTTP 404 or 410, or a web page served in its place), the devices
+show 999 / `Unknown` after 3 reads, never the last departures, and the status
+line says the feed is gone, with the link to the open data page. Watch the
+updates of this integration then.
+
+## Watching other stops (work, school…)
+
+For a stop far from home:
+
+1. At the bottom of the configuration page, press **Find a stop**. Type a
+   street, a terminal or the stop number, e.g. "Spring Garden" or "Quinpool
+   Beech".
+2. The answer lists the stops with their number and the direction of their
+   routes, e.g. `8331 — Spring Garden Rd Before Queen St (1 → …)`.
+3. Copy the number (`8331`) in **Stops**, save, then add the stop in the
+   **Discover** tab.
+
+The number is the four-digit one written on the stop sign, also at the end of
+the stop name in the timetables ("… (8331)"). Each bay of a terminal has its
+own number (Bridge Terminal Bay 1 is `7601`); the terminal itself has one too,
+which covers all its bays (`10001` for Bridge Terminal). The ferry stops are
+`1073` (Halifax), `1074` (Alderney) and `1075` (Woodside).
+
+### Going further
+
+The **Stops** field accepts several numbers separated by commas, a route
+filter after `@` and a name after `:`.
+
+| Entry                | Meaning                             |
+| -------------------- | ----------------------------------- |
+| `8331`               | every route calling at stop 8331    |
+| `8331@1`             | route 1 only                        |
+| `8331@1\|10A`        | routes 1 and 10A                    |
+| `8331@1:Bus to work` | route 1, displayed as "Bus to work" |
+| `10001`              | Bridge Terminal, every bay          |
+| `1074`               | the Alderney ferry stop             |
+| `7144`               | Lemarchant St Before University Ave |
+
+Routes are named by their number, as signed: `1`, `10A`, `320`. The ferries
+are `Alderney Ferry` and `Woodside Ferry`.
+
+## What each device holds
+
+**Stop:**
+
+- **Next departure**, **Departure 2**…: the minutes to wait. 999 means no
+  departure is coming, or no data right now.
+- **Next departure route**…: the route ("1", "10A", "Alderney Ferry").
+- **Next departures**: a summary, e.g. `1 3 min · 10A 11 min`.
+
+**Ferries:** for each ferry (Alderney, Woodside), a **status** (`Normal`,
+`Disrupted`, `Notice` or `Unknown`) and the **message** of the alert. An
+alert about the whole route with no service, reduced service or major delays
+is a disruption; any other announcement is a notice. Most alerts of the feed
+name a stop (a stop closed for construction, a detour): such an alert about a
+stop of the route is shown as a **notice** of the route, never as a
+disruption. `Unknown`: the alerts feed is more than 10 minutes old, or has
+not been read for a while. Read on 2026-12-20, the feed held no ferry alert:
+how the municipality announces a ferry cancelled for the weather has not been
+seen yet.
 
 ## Scenes
 
-The integration adds its own cards to the scene editor (Gladys 5.1 or
-later), under the **Integrations** category:
+**Triggers:**
 
-- **Motion detected** (trigger) — starts the scene when a demo motion sensor
-  sees something move. Optionally pick the sensor and what moved (person,
-  animal); left empty, any detection matches. The following actions can
-  read what moved with `{{triggerEvent.data.target}}`.
-- **Identify a device** (action) — makes the chosen device signal itself.
-  It returns whether the device could signal itself, so the following
-  actions can depend on it.
+- **Departure approaching**: a departure gets under 1, 2, 3, 5, 10 or 15
+  minutes. Example: "when the 1 is 5 minutes away, turn the hall light on".
+- **Line status changed**: a ferry is disrupted, gets back to normal, or
+  receives a notice. Example: "if the Alderney ferry is disrupted, send me a
+  message".
 
-## Dashboard
+**Actions:**
 
-Add the **Demo status** widget to a dashboard: it shows the live
-temperature of the weather station and the power of the office plug, the
-connection the plug currently uses (orange when degraded) and the observed
-location. Its **Identify the light** button makes the demo light signal
-itself.
+- **Read the next departures**: e.g. a message every morning "Your 1 comes in
+  {{minutes}} minutes".
+- **Read a line status**: returns the status, the Halifax message and `normal`
+  (true or false).
 
 ## Troubleshooting
 
-The integration logs everything it does: check the integration logs from the
-Gladys UI (or `docker logs` on the host) with `LOG_LEVEL=debug` for the full
-detail.
+| Message or symptom                                  | What to do                                                                                             |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| "set the address of your house"                     | _Settings → Houses_: place the house on the map, then save the configuration of the integration again. |
+| "Gladys did not share the location of your house"   | Reinstall the integration and accept the location access, or type stop numbers.                        |
+| Nothing in the Discover tab                         | Read the message of the configuration page: it says what is missing.                                   |
+| "Stop … is not in the Halifax stop list"            | Check the number on the sign. A brand new stop comes with the next version of the integration.         |
+| "Halifax did not answer well lately: next try in …" | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.   |
+| "The Halifax open data feed is gone"                | The municipality withdrew or moved the feed: watch the updates of this integration.                    |
+| A stop stays at 999                                 | No departure coming (at night), or a route filter matching no route of the stop.                       |
+
+## Privacy, data and licences
+
+- The house location is only used to look the nearby stops up, in the stop
+  list shipped with the integration: it is sent nowhere.
+- Data: the static GTFS of Halifax Transit (the stop list, updated with every
+  version), the real time and the service alerts, published by the Halifax
+  Regional Municipality on its
+  [open data hub](https://data-hrm.hub.arcgis.com/pages/open-data-downloads#halifax_transit).
+  **Contains information licenced under the Open Government Licence—Halifax**
+  ([licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence):
+  worldwide, royalty-free, perpetual). The data comes "as is", without any
+  guarantee from the municipality.
+- Halifax Transit is a name and mark of the Halifax Regional Municipality;
+  this integration is unofficial, not affiliated with nor endorsed by Halifax
+  Transit or the municipality.
+- Directions and stop descriptions: [Transitous](https://transitous.org/sources/),
+  a free community service, from the Halifax Transit data.
+- Integration code: Apache 2.0 licence.

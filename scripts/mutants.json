@@ -1,0 +1,302 @@
+[
+  {
+    "name": "a paused source is still read",
+    "file": "src/api/http.js",
+    "from": "if (left > 0) throw new SourcePausedError",
+    "to": "if (false) throw new SourcePausedError"
+  },
+  {
+    "name": "a 429 does not pause",
+    "file": "src/api/http.js",
+    "from": "response.status === 429 || response.status >= 500",
+    "to": "response.status >= 500"
+  },
+  {
+    "name": "Retry-After ignored",
+    "file": "src/api/http.js",
+    "from": "Math.max(growing, asked ?? 0)",
+    "to": "growing"
+  },
+  {
+    "name": "no 6 h cap",
+    "file": "src/api/http.js",
+    "from": "return Math.min(PAUSE_MAX_MS, Math.max(growing, asked ?? 0));",
+    "to": "return Math.max(growing, asked ?? 0);"
+  },
+  {
+    "name": "the pause does not grow",
+    "file": "src/api/http.js",
+    "from": "PAUSE_MIN_MS * 2 ** Math.min(",
+    "to": "PAUSE_MIN_MS * 1 ** Math.min("
+  },
+  {
+    "name": "a success does not lift the pause",
+    "file": "src/api/http.js",
+    "from": "    recordSuccess(key);\n",
+    "to": "\n"
+  },
+  {
+    "name": "Retry-After date read on our clock",
+    "file": "src/api/http.js",
+    "from": "Number.isFinite(serverNow) ? serverNow : wallNow",
+    "to": "wallNow"
+  },
+  {
+    "name": "streamed body unbounded",
+    "file": "src/api/http.js",
+    "from": "if (size > maxBytes) throw",
+    "to": "if (false) throw"
+  },
+  {
+    "name": "announced body unbounded",
+    "file": "src/api/http.js",
+    "from": "Number.isFinite(announced) && announced > maxBytes",
+    "to": "false"
+  },
+  {
+    "name": "a saved pause past 6 h accepted",
+    "file": "src/api/http.js",
+    "from": "|| left > PAUSE_MAX_MS) continue",
+    "to": ") continue"
+  },
+  {
+    "name": "pause saved without the wall clock",
+    "file": "src/api/http.js",
+    "from": "entries[key] = { until: wallNow + left,",
+    "to": "entries[key] = { until: left,"
+  },
+  {
+    "name": "restored pause on the wall clock",
+    "file": "src/api/http.js",
+    "from": "pauses.set(key, { until: monoNow + left, failures })",
+    "to": "pauses.set(key, { until: left, failures })"
+  },
+  {
+    "name": "a pause decided on the wall clock",
+    "file": "src/api/http.js",
+    "from": "return Math.max(0, pause.until - clock.monotonic());",
+    "to": "return Math.max(0, pause.until - clock.now());"
+  },
+  {
+    "name": "getConfig not tried again",
+    "file": "src/configLoader.js",
+    "from": "      timer = timers.setTimeout(() => attempt(current), delayMs);\n",
+    "to": "\n"
+  },
+  {
+    "name": "getConfig spacing not capped",
+    "file": "src/configLoader.js",
+    "from": "Math.min(delayMs * 2, CONFIG_RETRY_MAX_MS)",
+    "to": "delayMs * 2"
+  },
+  {
+    "name": "an old connection's config applied",
+    "file": "src/configLoader.js",
+    "from": "    if (current !== generation) return;\n    delayMs = CONFIG_RETRY_FIRST_MS;",
+    "to": "    delayMs = CONFIG_RETRY_FIRST_MS;"
+  },
+  {
+    "name": "paused feed without its message",
+    "file": "src/api/realtime.js",
+    "from": "if (err instanceof SourcePausedError) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "route filter ignored",
+    "file": "src/api/realtime.js",
+    "from": "if (stop.routes.length > 0 && !stop.routes.includes(",
+    "to": "if (false && !stop.routes.includes("
+  },
+  {
+    "name": "feed cache aged on the wall clock",
+    "file": "src/api/realtime.js",
+    "from": "mono - feedCache.mono < maxAgeMs",
+    "to": "now - feedCache.at < maxAgeMs"
+  },
+  {
+    "name": "a stop alert disrupts the line",
+    "file": "src/api/lines.js",
+    "from": "...[...noticed].map((id) => [id, LINE_STATUS.NOTICE]),",
+    "to": "...[...noticed].map((id) => [id, routeStatus]),"
+  },
+  {
+    "name": "JSON deleted alert kept",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (pick(entity, 'is_deleted', 'isDeleted') === true) continue;",
+    "to": ""
+  },
+  {
+    "name": "JSON string read as a number",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "(Number.isSafeInteger(value) && value >= 0 ? value : undefined)",
+    "to": "(value === undefined || value === null ? undefined : Number(value))"
+  },
+  {
+    "name": "JSON empty string kept as an id",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "(typeof value === 'string' && value !== '' ? value : undefined)",
+    "to": "(typeof value === 'string' ? value : undefined)"
+  },
+  {
+    "name": "JSON entity count unbounded",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (entities.length > MAX_JSON_ALERTS) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "JSON empty body read as no alert",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (text.trim() === '') throw new GtfsRealtimeDecodeError('empty alerts feed');",
+    "to": "if (text.trim() === '') return { timestamp: Math.floor(Date.now() / 1000), alerts: [] };"
+  },
+  {
+    "name": "JSON translations unbounded",
+    "file": "src/api/gtfsRealtime.js",
+    "from": ".slice(0, 16)",
+    "to": ""
+  },
+  {
+    "name": "JSON lists unbounded",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "found.slice(0, 256)",
+    "to": "found"
+  },
+  {
+    "name": "negative JSON time accepted",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "value >= 0 ? value : undefined);",
+    "to": "true ? value : undefined);"
+  },
+  {
+    "name": "numeric JSON id ignored",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (Number.isSafeInteger(value) && value >= 0) return String(value);",
+    "to": ""
+  },
+  {
+    "name": "future alerts header believed",
+    "file": "src/api/lines.js",
+    "from": " || age < -FUTURE_TOLERANCE_SECONDS",
+    "to": ""
+  },
+  {
+    "name": "line messages run together",
+    "file": "src/api/lines.js",
+    "from": ".join(' · ')",
+    "to": ".join(' ')"
+  },
+  {
+    "name": "the localized title is read as a plain text",
+    "file": "src/widgets/index.js",
+    "from": "name !== null && typeof name === 'object'",
+    "to": "false"
+  },
+  {
+    "name": "stop alerts ignored by the lines",
+    "file": "src/network.js",
+    "from": "stopAlertsAsNotices: true,",
+    "to": "stopAlertsAsNotices: false,"
+  },
+  {
+    "name": "stop-number title kept",
+    "file": "src/network.js",
+    "from": "if (generic && description.length > 0) return { ...alert, headerText: description };",
+    "to": ""
+  },
+  {
+    "name": "stop-number title pattern without the number",
+    "file": "src/network.js",
+    "from": "(\\s*@\\s*\\d+)?$/i",
+    "to": "$/i"
+  },
+  {
+    "name": "alert text not flattened",
+    "file": "src/network.js",
+    "from": "    .replace(/\\s+/g, ' ')\n    .trim();",
+    "to": "    .trim();"
+  },
+  {
+    "name": "alert text not cut before the regexes",
+    "file": "src/network.js",
+    "from": "    .slice(0, MAX_ALERT_TEXT)\n",
+    "to": ""
+  },
+  {
+    "name": "stop number left in the name",
+    "file": "src/network.js",
+    "from": ".replace(/\\s*\\(\\s*\\d+\\s*\\)\\s*$/, '')",
+    "to": ""
+  },
+  {
+    "name": "real-time feeds in plain HTTP",
+    "file": "src/network.js",
+    "from": "const FEEDS = 'https://",
+    "to": "const FEEDS = 'http://"
+  },
+  {
+    "name": "device prefix carries the operator mark",
+    "file": "src/network.js",
+    "from": "stopPrefix: 'Halifax – '",
+    "to": "stopPrefix: 'Halifax Transit – '"
+  },
+  {
+    "name": "headsign words not spelled out",
+    "file": "src/network.js",
+    "from": "HEADSIGN_WORDS.get(word.replace('.', '')) ?? word",
+    "to": "word"
+  },
+  {
+    "name": "ferry route ids not named",
+    "file": "src/network.js",
+    "from": "({ FerD: 'Alderney Ferry', FerW: 'Woodside Ferry' })[route.route_id] ?? null",
+    "to": "null"
+  },
+  {
+    "name": "trip_properties trip_id not read",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "            tripUpdate.properties.tripId ||\n",
+    "to": ""
+  },
+  {
+    "name": "trip_properties headsign not read",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "          headsign: tripUpdate.properties.headsign || undefined,\n",
+    "to": ""
+  },
+  {
+    "name": "feed headsign unbounded",
+    "file": "src/api/gtfsRealtime.js",
+    "from": ".slice(0, MAX_FEED_HEADSIGN)",
+    "to": ""
+  },
+  {
+    "name": "route not read from the headsign",
+    "file": "src/api/realtime.js",
+    "from": " ?? routeOfHeadsign(stopTime.headsign)",
+    "to": ""
+  },
+  {
+    "name": "headsign route not checked against the table",
+    "file": "src/api/realtime.js",
+    "from": "return first ? routeLabel(first[1]) : null;",
+    "to": "return first ? first[1] : null;"
+  },
+  {
+    "name": "a web page read as the feed",
+    "file": "src/api/realtime.js",
+    "from": "if (/^\\s*text\\/html\\b/i.test(response.headers.get('content-type') ?? '')) {",
+    "to": "if (false) {"
+  },
+  {
+    "name": "a 404 not said as a feed gone",
+    "file": "src/api/realtime.js",
+    "from": "if (status === 404 || status === 410) {",
+    "to": "if (status === 410) {"
+  },
+  {
+    "name": "no attribution on the status line",
+    "file": "src/status.js",
+    "from": "  const credit = NETWORK.attribution\n",
+    "to": "  const credit = false\n"
+  }
+]

@@ -1,0 +1,228 @@
+// -----------------------------------------------------------------------------
+// The ferry status, from the GTFS-Realtime service alerts (Alert/Alerts.pb).
+// -----------------------------------------------------------------------------
+
+import { test, beforeEach, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyAlert,
+  fetchLineStatus,
+  boundMessage,
+  isActive,
+  MAX_MESSAGE,
+  LINE_STATUS,
+  parseAlerts,
+  pickText,
+} from '../src/api/lines.js';
+import { clearRealtimeCache } from '../src/api/realtime.js';
+import { decodeAlerts } from '../src/api/gtfsRealtime.js';
+import { normalizeConfig } from '../src/config.js';
+import { NETWORK } from '../src/network.js';
+import { alertsFeed, lineAlert, routeOf } from './helpers/fixtures.js';
+import { restoreFetch, stubFetch } from './helpers/stubFetch.js';
+
+const NOW_MS = 1_760_100_000_000;
+const NOW = NOW_MS / 1000;
+const ALERTS = new URL(NETWORK.realtime.alertsUrl).pathname;
+
+const feedAt = (alerts) => alertsFeed(alerts, NOW);
+const statuses = (status) => Object.fromEntries(status.lines.map((line) => [line.id, line.status]));
+const read = (alerts, language = 'en') =>
+  parseAlerts(decodeAlerts(alertsFeed(alerts)), { language, now: NOW_MS });
+
+beforeEach(() => clearRealtimeCache());
+afterEach(() => restoreFetch());
+
+test('no alert: every line runs normally', () => {
+  const status = read([]);
+  assert.ok(status.lines.every((line) => line.status === LINE_STATUS.NORMAL && !line.message));
+  assert.deepEqual(
+    status.lines.map((line) => line.id),
+    NETWORK.lines.map((line) => line.id),
+  );
+});
+
+test('a line alert disrupts its line only, with its message', () => {
+  const status = read([lineAlert('alderney')], 'fr');
+  assert.equal(statuses(status).alderney, LINE_STATUS.DISRUPTED);
+  assert.equal(statuses(status).woodside, LINE_STATUS.NORMAL);
+  // No French text: the English one rather than nothing.
+  assert.equal(
+    status.lines.find((line) => line.id === 'alderney').message,
+    'Alderney ferry cancelled due to weather.',
+  );
+});
+
+test('accessibility and future alerts leave the line running', () => {
+  const status = read([
+    // An elevator: an accessibility issue.
+    lineAlert('woodside', 'Elevator out of service', { effect: 11 }),
+    // Next weekend's closure, announced today.
+    lineAlert('alderney', 'Weekend closure', {
+      activePeriods: [{ start: NOW + 86_400 * 5, end: NOW + 86_400 * 6 }],
+    }),
+  ]);
+  assert.ok(status.lines.every((line) => line.status === LINE_STATUS.NORMAL));
+});
+
+test('an alert naming a stop of the route is a notice, never a disruption', () => {
+  // Most alerts of the feed name a route AND a stop (stop closures, detours).
+  const closed = lineAlert('woodside', 'Ferry Stop - Woodside closed for construction.', {
+    effect: 1, // NO_SERVICE, at that stop
+    severity: 4,
+    informedEntities: [{ routeId: routeOf('woodside'), stopId: '1075' }],
+  });
+  const status = read([closed]);
+  assert.equal(statuses(status).woodside, LINE_STATUS.NOTICE);
+  assert.equal(
+    status.lines.find((line) => line.id === 'woodside').message,
+    'Ferry Stop - Woodside closed for construction.',
+  );
+  assert.equal(statuses(status).alderney, LINE_STATUS.NORMAL);
+  // A route-wide alert of the same line still wins over the stop notice.
+  const both = read([closed, lineAlert('woodside', 'No Woodside ferry today.')]);
+  assert.equal(statuses(both).woodside, LINE_STATUS.DISRUPTED);
+  assert.equal(
+    both.lines.find((line) => line.id === 'woodside').message,
+    'No Woodside ferry today.',
+  );
+  // The sisters' rule, kept in the code: a stop alert leaves the line alone.
+  const sisters = parseAlerts(decodeAlerts(alertsFeed([closed])), {
+    language: 'en',
+    now: NOW_MS,
+    stopAlertsAsNotices: false,
+  });
+  assert.equal(statuses(sisters).woodside, LINE_STATUS.NORMAL);
+});
+
+test('a detour is a notice, the worst status wins, messages of that status only', () => {
+  const status = read([
+    lineAlert('alderney', 'Ferries run on a modified schedule.', { effect: 6 }),
+    lineAlert('woodside', 'Woodside ferry: reduced service.', { effect: 4 }),
+    lineAlert('woodside', 'No Woodside ferry after 18:00.'),
+  ]);
+  assert.equal(statuses(status).alderney, LINE_STATUS.NOTICE);
+  const ferry = status.lines.find((line) => line.id === 'woodside');
+  assert.equal(ferry.status, LINE_STATUS.DISRUPTED);
+  assert.equal(ferry.message, 'No Woodside ferry after 18:00.');
+});
+
+test('helpers: texts, periods, effects', () => {
+  const texts = [
+    { text: 'Hello', language: 'en-CA' },
+    { text: 'Bonjour', language: 'fr' },
+  ];
+  assert.equal(pickText(texts, 'fr'), 'Bonjour');
+  assert.equal(pickText(texts, 'en'), 'Hello');
+  assert.equal(pickText([{ text: 'Only' }], 'fr'), 'Only');
+  assert.equal(pickText(undefined, 'fr'), '');
+  assert.equal(isActive({ activePeriods: [] }, NOW), true);
+  assert.equal(isActive({ activePeriods: [{ start: NOW - 10 }] }, NOW), true);
+  assert.equal(isActive({ activePeriods: [{ end: NOW - 10 }] }, NOW), false);
+  assert.equal(classifyAlert({ effect: 3 }), LINE_STATUS.DISRUPTED);
+  assert.equal(classifyAlert({ effect: 7, severity: 4 }), LINE_STATUS.DISRUPTED);
+  assert.equal(classifyAlert({ effect: 7 }), LINE_STATUS.NOTICE);
+});
+
+test('a title giving only a stop number gives way to the description, on one line', async () => {
+  const described = (lineId, title, description, stopId) =>
+    lineAlert(lineId, title, {
+      effect: 7, // OTHER_EFFECT, as the feed writes its closures
+      informedEntities: [{ routeId: routeOf(lineId), ...(stopId ? { stopId } : {}) }],
+      descriptionText: description === null ? [] : [{ text: description, language: 'en' }],
+    });
+  stubFetch({
+    [ALERTS]: feedAt([
+      described(
+        'woodside',
+        'Stop Closure @ 1075',
+        'Stop Closure for Stops Ferry Stop - Woodside (1075)\nDate Effective: Immediate\n',
+        '1075',
+      ),
+      // A title saying more is kept, flattened.
+      described('alderney', 'Alderney ferry\non a holiday schedule', 'Long text.'),
+    ]),
+  });
+  const status = await fetchLineStatus(normalizeConfig(), { now: NOW_MS });
+  const message = (id) => status.lines.find((line) => line.id === id).message;
+  assert.equal(
+    message('woodside'),
+    'Stop Closure for Stops Ferry Stop - Woodside (1075) Date Effective: Immediate',
+  );
+  assert.equal(message('alderney'), 'Alderney ferry on a holiday schedule');
+  assert.equal(statuses(status).woodside, LINE_STATUS.NOTICE);
+});
+
+test('the status is read from the open alerts feed, without a key', async () => {
+  const calls = stubFetch({ [ALERTS]: feedAt([lineAlert('alderney')]) });
+  const status = await fetchLineStatus(normalizeConfig(), { now: NOW_MS });
+  assert.equal(statuses(status).alderney, LINE_STATUS.DISRUPTED);
+  assert.equal(calls[0].url, NETWORK.realtime.alertsUrl);
+  // Some operators refuse a strict protobuf Accept header (HTTP 406): */* is kept.
+  assert.match(calls[0].headers.Accept, /\*\/\*/);
+  // The protobuf feed, as fresh as the TripUpdates (src/network.js).
+  assert.match(calls[0].url, /Alerts\.pb$/);
+});
+
+test('only the generic titles give way, and only when every title is one', () => {
+  const tidy = (titles, description = 'What happens.') =>
+    NETWORK.realtime.tidyAlerts({
+      timestamp: 1,
+      alerts: [
+        {
+          headerText: titles.map((text) => ({ text, language: 'en' })),
+          descriptionText: [{ text: description, language: 'en' }],
+        },
+      ],
+    }).alerts[0].headerText[0].text;
+  assert.equal(tidy(['Stop Closure @ 8823']), 'What happens.');
+  assert.equal(tidy(['STOP CLOSURE @8823']), 'What happens.');
+  assert.equal(tidy(['detour']), 'What happens.');
+  // A title saying more is kept, as written.
+  assert.equal(
+    tidy(['Stop closure Coburg Rd Before Lilac St (6451) is closed for construction']),
+    'Stop closure Coburg Rd Before Lilac St (6451) is closed for construction',
+  );
+  assert.equal(
+    tidy(['4 Universities Outbound is on detour']),
+    '4 Universities Outbound is on detour',
+  );
+  // A mix keeps its titles.
+  assert.equal(tidy(['Detour', 'Detour on Robie St']), 'Detour');
+  // A blank description does not replace a title.
+  assert.equal(tidy(['Stop Closure @ 8823'], ' \r\n '), 'Stop Closure @ 8823');
+  // A huge text is cut before the regular expressions run.
+  assert.ok(tidy(['DETOUR'], 'x '.repeat(100_000)).length <= 2_000);
+});
+
+test('the messages of one line are told apart, not run together', () => {
+  const status = read([
+    lineAlert('alderney', 'The following stops will be closed: A'),
+    lineAlert('alderney', 'The following stops will be closed: B'),
+  ]);
+  assert.equal(
+    status.lines.find((line) => line.id === 'alderney').message,
+    'The following stops will be closed: A · The following stops will be closed: B',
+  );
+});
+
+test('the real-time feeds are read in HTTPS from the municipal server', async () => {
+  assert.match(NETWORK.realtime.alertsUrl, /^https:\/\/gtfs\.halifax\.ca\/realtime\//);
+  assert.match(NETWORK.realtime.tripUpdatesUrl, /^https:\/\/gtfs\.halifax\.ca\/realtime\//);
+  const calls = stubFetch({ [ALERTS]: feedAt([]) });
+  await fetchLineStatus(normalizeConfig(), { now: NOW_MS });
+  assert.equal(new URL(calls[0].url).protocol, 'https:');
+});
+
+test('the message of a line is bounded, cut at a word', () => {
+  const long = Array.from({ length: 4000 }, (_, index) => `word${index}`).join(' ');
+  const status = read([lineAlert('alderney', long)]);
+  const message = status.lines.find((line) => line.id === 'alderney').message;
+  assert.ok(message.length <= MAX_MESSAGE, `length ${message.length}`);
+  assert.ok(message.length > MAX_MESSAGE - 20);
+  assert.ok(message.endsWith('…'));
+  assert.match(message.slice(0, -1), /word\d+$/);
+  assert.equal(boundMessage('short'), 'short');
+  assert.equal(boundMessage('x'.repeat(MAX_MESSAGE)), 'x'.repeat(MAX_MESSAGE));
+  assert.equal(boundMessage('x'.repeat(MAX_MESSAGE + 1)).length, MAX_MESSAGE);
+});

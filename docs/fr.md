@@ -1,67 +1,198 @@
-# Template de démonstration
+# Halifax Bus & Ferry
 
-Ceci est la documentation utilisateur de l'intégration. Gladys ré-héberge ce
-fichier et affiche un lien **Documentation** permanent vers lui dans l'écran
-de configuration (dans la langue de l'utilisateur, avec l'anglais en repli) —
-c'est au moment de configurer que l'utilisateur en a le plus besoin. Gardez
-les courtes indications d'accueil dans les blocs `section` du `config_schema`
-du manifest ; mettez ici le pas-à-pas détaillé (captures d'écran, dépannage…).
+Les **prochains passages des bus et des ferries** en temps réel et l’**état
+des deux ferries du port** (Alderney et Woodside) près de chez vous à Halifax
+(Nouvelle-Écosse), dans Gladys.
 
-## Ce que vous obtenez
+Intégration non officielle : elle n’est ni affiliée à Halifax Transit ni à la
+municipalité régionale d’Halifax, ni approuvée par elles. Elle ne porte aucun
+de leurs logos : l’Open Government Licence – Halifax n’accorde aucun droit sur
+les noms, armoiries, logos ou autres marques officielles de la municipalité.
+« Halifax » dans le nom des appareils désigne la ville.
 
-Six appareils de démonstration apparaissent après l'installation : une
-station météo (vraies données Open-Meteo), un interrupteur, une lampe
-variable, une prise connectée avec mesure de puissance, un détecteur de
-mouvement et une caméra.
+**Contains information licenced under the Open Government Licence—Halifax**
+(mention demandée par la licence ;
+[la licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence)).
 
-## Configuration
+Elle a été testée sur les flux réels de la municipalité, jamais dans une vraie
+maison : dites-nous sur le forum Gladys comment elle se comporte chez vous.
 
-1. Ouvrez l'onglet **Configuration** de l'intégration.
-2. Renseignez la **latitude** et la **longitude** que la station météo de
-   démonstration doit observer (Paris par défaut), et choisissez votre unité
-   de température. L'**intervalle de rafraîchissement** règle la fréquence
-   de lecture de la station météo et de la puissance de la prise : toutes
-   les 5 minutes par défaut, toutes les minutes au plus.
-3. Enregistrez : les appareils apparaissent dans l'onglet **Découverte**,
-   prêts à être ajoutés.
+## Démarrer en 3 étapes
 
-Le réglage **Préférer la connexion locale** pilote la prise de
-démonstration : elle affiche en badge le canal réellement utilisé (local ou
-cloud), avec un point orange quand elle fonctionne en mode dégradé (local
-refusé, bascule cloud).
+Aucune connaissance technique n’est nécessaire, et aucun compte : il n’y a
+**rien à créer, aucune clé**.
 
-## Actions
+1. **Vérifiez l’adresse de votre maison dans Gladys** : _Paramètres →
+   Maisons_. La maison doit avoir une position sur la carte. L’intégration
+   s’en sert pour trouver les arrêts près de chez vous. La position reste dans
+   votre Gladys.
+2. **Installez l’intégration** depuis le catalogue des intégrations, et
+   acceptez l’accès à la position de la maison. Ouvrez sa page de
+   configuration et cliquez sur **Enregistrer**, sans rien remplir.
+3. Ouvrez l’onglet **Découverte** de l’intégration. Les 3 arrêts les plus
+   proches de chez vous y sont proposés, avec leur nom et la direction de
+   leurs lignes, par ex. « Halifax – Lemarchant St Before University Ave (10A
+   → …) », ainsi que l’appareil **Halifax – Ferries**. Cliquez sur
+   **Ajouter** sur chacun de ceux que vous voulez.
 
-- **Tester le fournisseur météo** — effectue une requête en direct vers
-  Open-Meteo et affiche la température et l'humidité actuelles sous le
-  bouton.
-- **Identifier un appareil** — choisissez un de vos appareils dans la liste
-  et il se signale (la lampe de démonstration « clignote » dans les logs).
+C’est tout. Vous avez maintenant les **prochains passages** à chaque arrêt et
+l’état des ferries.
+
+Le message en haut de la page de configuration dit quoi faire ensuite. Par
+exemple : « Prêt : 3 arrêts et les lignes à ajouter. Ouvrez l’onglet
+Découverte… ». Une fois les appareils ajoutés, il se termine par la mention
+demandée par la licence des données.
+
+Le nom des appareils commence par **Halifax –** : ils sont faciles à
+retrouver dans la liste des appareils de Gladys. Vous pouvez les renommer
+librement dans Gladys.
+
+### Afficher les passages sur le tableau de bord
+
+1. Ouvrez le tableau de bord, puis cliquez sur **Modifier**.
+2. Ajoutez un widget et choisissez **Passages Halifax**.
+3. Choisissez l’arrêt, puis enregistrez.
+
+Le widget **État des ferries** s’ajoute de la même façon.
+
+Les passages suivis en temps réel sont en vert. Les horaires prévus portent
+un **~** et sont en gris : « ~12 min » veut dire « prévu dans 12 minutes ».
+
+## D’où viennent les passages
+
+- **Bus et ferries** : les prévisions en temps réel de la municipalité
+  (GTFS-Realtime, ouvert, sans clé, en HTTPS), lues une fois par minute pour
+  tous vos arrêts à la fois. Elles sont reconstruites environ toutes les 15
+  secondes ; l’intégration ne les lit jamais plus souvent que toutes les 30
+  secondes.
+- **Directions et descriptions des arrêts** : la destination que le flux
+  temps réel donne à chaque trajet, et Transitous, un service communautaire
+  gratuit, interrogé environ une fois par jour et par arrêt (un redémarrage
+  de l’intégration l’interroge à nouveau).
+- **État des ferries** : les alertes de service de la municipalité, lues
+  toutes les 2 minutes.
+
+Quand le serveur répond par une erreur, est surchargé (HTTP 429, 5xx) ou ne
+répond pas, l’intégration le laisse tranquille une minute, puis 2, 4… jusqu’à
+6 heures, ou plus longtemps si le serveur le demande (`Retry-After`, plafonné
+à 6 heures). Cette pause survit à un redémarrage de l’intégration. Une lecture
+ratée ne change rien aux appareils ; après 3 lectures ratées d’affilée (ou 5
+minutes), ils affichent 999 et une ligne vide (arrêts), `Inconnu` (ferries)
+et « Pas de données pour l’instant » dans le résumé, et la ligne d’état de
+l’intégration dit quand aura lieu le prochain essai, jusqu’à la prochaine
+bonne lecture. Les widgets et les actions de scène le disent aussi.
+
+**Les flux peuvent être retirés.** La municipalité peut ajouter, supprimer ou
+modifier ses jeux de données sans préavis, ou en restreindre l’accès. Si un
+flux disparaît (HTTP 404 ou 410, ou une page web servie à sa place), les
+appareils affichent 999 / `Inconnu` après 3 lectures, jamais les derniers
+passages, et la ligne d’état dit que le flux a disparu, avec le lien vers la
+page des données ouvertes. Surveillez alors les mises à jour de cette
+intégration.
+
+## Surveiller d’autres arrêts (travail, école…)
+
+Pour un arrêt loin de chez vous :
+
+1. En bas de la page de configuration, cliquez sur **Chercher un arrêt**.
+   Tapez une rue, un terminus ou le numéro de l’arrêt, par ex. « Spring
+   Garden » ou « Quinpool Beech ».
+2. La réponse liste les arrêts avec leur numéro et la direction de leurs
+   lignes, par ex. `8331 — Spring Garden Rd Before Queen St (1 → …)`.
+3. Copiez le numéro (`8331`) dans **Arrêts**, enregistrez, puis ajoutez
+   l’arrêt dans l’onglet **Découverte**.
+
+Le numéro est celui du panneau de l’arrêt (4 caractères, par ex. 8331),
+aussi à la fin du nom de l’arrêt dans les horaires (« … (8331) »). Chaque quai
+d’un terminus a son propre numéro (Bridge Terminal Bay 1 est `7601`) ; le
+terminus lui-même en a un aussi, qui couvre tous ses quais (`10001` pour
+Bridge Terminal). Les arrêts des ferries sont `1073` (Halifax), `1074`
+(Alderney) et `1075` (Woodside).
+
+### Pour aller plus loin
+
+Le champ **Arrêts** accepte plusieurs numéros séparés par des virgules, un
+filtre de lignes après `@` et un nom après `:`.
+
+| Saisie                  | Signification                                |
+| ----------------------- | -------------------------------------------- |
+| `8331`                  | toutes les lignes qui passent à l’arrêt 8331 |
+| `8331@1`                | la ligne 1 seulement                         |
+| `8331@1\|10A`           | les lignes 1 et 10A                          |
+| `8331@1:Bus du travail` | la ligne 1, affichée « Bus du travail »      |
+| `10001`                 | Bridge Terminal, tous les quais              |
+| `1074`                  | l’arrêt du ferry d’Alderney                  |
+| `7144`                  | Lemarchant St Before University Ave          |
+
+Les lignes sont nommées par leur numéro, comme sur les panneaux : `1`, `10A`,
+`320`. Les ferries sont `Alderney Ferry` et `Woodside Ferry`.
+
+## Ce que contient chaque appareil
+
+**Arrêt :**
+
+- **Prochain passage**, **Passage 2**… : les minutes d’attente. 999 veut dire
+  qu’aucun passage n’arrive, ou qu’il n’y a pas de données pour l’instant.
+- **Ligne du prochain passage**… : la ligne (« 1 », « 10A », « Alderney
+  Ferry »).
+- **Prochains passages** : un résumé, par ex. `1 3 min · 10A 11 min`.
+
+**Ferries :** pour chaque ferry (Alderney, Woodside), un **état** (`Normal`,
+`Perturbé`, `Avis` ou `Inconnu`) et le **message** de l’alerte. Une alerte
+sur toute la ligne sans service, avec un service réduit ou de gros retards est
+une perturbation ; toute autre annonce est un avis. La plupart des alertes du
+flux nomment un arrêt (un arrêt fermé pour travaux, un détour) : une telle
+alerte sur un arrêt de la ligne s’affiche en **avis** de la ligne, jamais en
+perturbation. `Inconnu` : le flux des alertes a plus de 10 minutes, ou n’a
+pas été lu depuis un moment. Lu le 2026-12-20, le flux ne contenait aucune
+alerte de ferry : la façon dont la municipalité annonce un ferry annulé pour
+la météo n’a pas encore été vue.
 
 ## Scènes
 
-L'intégration ajoute ses propres cartes à l'éditeur de scènes (Gladys 5.1
-ou plus récent), dans la catégorie **Intégrations** :
+**Déclencheurs :**
 
-- **Mouvement détecté** (déclencheur) — lance la scène quand un détecteur
-  de démonstration voit bouger quelque chose. Choisissez éventuellement le
-  détecteur et ce qui a bougé (personne, animal) ; laissés vides, toute
-  détection correspond. Les actions suivantes peuvent lire ce qui a bougé
-  avec `{{triggerEvent.data.target}}`.
-- **Identifier un appareil** (action) — fait se signaler l'appareil choisi.
-  Elle indique si l'appareil a pu se signaler, pour que les actions
-  suivantes puissent en dépendre.
+- **Passage imminent** : un passage arrive dans moins de 1, 2, 3, 5, 10 ou 15
+  minutes. Exemple : « quand le 1 est à 5 minutes, allumer l’entrée ».
+- **État d’une ligne modifié** : un ferry est perturbé, revient à la normale
+  ou reçoit un avis. Exemple : « si le ferry d’Alderney est perturbé,
+  m’envoyer un message ».
 
-## Tableau de bord
+**Actions :**
 
-Ajoutez le widget **État de la démo** à un tableau de bord : il affiche en
-direct la température de la station météo et la puissance de la prise du
-bureau, la connexion utilisée par la prise (en orange si dégradée) et la
-position observée. Son bouton **Identifier la lampe** fait se signaler la
-lampe de démonstration.
+- **Lire les prochains passages** : par ex. un message chaque matin « Votre 1
+  passe dans {{minutes}} minutes ».
+- **Lire l’état d’une ligne** : renvoie l’état, le message Halifax et
+  `normal` (vrai ou faux).
 
 ## Dépannage
 
-L'intégration journalise tout ce qu'elle fait : consultez les logs de
-l'intégration depuis l'interface Gladys (ou `docker logs` sur l'hôte) avec
-`LOG_LEVEL=debug` pour le détail complet.
+| Message ou symptôme                                                  | Que faire                                                                                               |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| « indiquez l’adresse de votre maison »                               | _Paramètres → Maisons_ : placez la maison sur la carte, puis enregistrez à nouveau la configuration.    |
+| « Gladys n’a pas partagé la position de votre maison »               | Réinstallez l’intégration en acceptant l’accès à la position, ou tapez des numéros d’arrêt.             |
+| Rien dans l’onglet Découverte                                        | Lisez le message de la page de configuration : il dit ce qui manque.                                    |
+| « L’arrêt … n’est pas dans la liste des arrêts Halifax »             | Vérifiez le numéro sur le panneau. Un arrêt tout neuf arrive avec la version suivante de l’intégration. |
+| « Halifax a mal répondu ces derniers temps : prochain essai dans … » | Rien à faire : l’intégration réessaie seule à ce moment ; les appareils affichent 999 / `Inconnu`.      |
+| « Le flux de données ouvertes de Halifax a disparu »                 | La municipalité a retiré ou déplacé le flux : surveillez les mises à jour de cette intégration.         |
+| Un arrêt reste à 999                                                 | Aucun passage à venir (la nuit), ou un filtre de lignes qui ne correspond à aucune ligne de l’arrêt.    |
+
+## Vie privée, données et licences
+
+- La position de la maison sert seulement à chercher les arrêts proches, dans
+  la liste d’arrêts livrée avec l’intégration : elle n’est envoyée nulle part.
+- Données : le GTFS statique de Halifax Transit (la liste des arrêts, mise à
+  jour à chaque version), le temps réel et les alertes de service, publiés par
+  la municipalité régionale d’Halifax sur son
+  [portail de données ouvertes](https://data-hrm.hub.arcgis.com/pages/open-data-downloads#halifax_transit).
+  **Contains information licenced under the Open Government Licence—Halifax**
+  ([licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence) :
+  mondiale, gratuite, perpétuelle). Les données sont fournies « telles
+  quelles », sans garantie de la municipalité.
+- Halifax Transit est un nom et une marque de la municipalité régionale
+  d’Halifax ; cette intégration est non officielle, ni affiliée à Halifax
+  Transit ou à la municipalité, ni approuvée par elles.
+- Directions et descriptions des arrêts :
+  [Transitous](https://transitous.org/sources/), un service communautaire
+  gratuit, à partir des données de Halifax Transit.
+- Code de l’intégration : licence Apache 2.0.

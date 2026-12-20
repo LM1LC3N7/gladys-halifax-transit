@@ -1,8 +1,8 @@
 {
-  "name": "gladys-integration-template-js",
-  "version": "1.0.0",
+  "name": "gladys-halifax-transit",
+  "version": "0.1.0",
   "private": true,
-  "description": "Official starter template to build an external integration for Gladys Assistant with the JavaScript SDK.",
+  "description": "Gladys Assistant external integration for the buses and ferries of Halifax (Nova Scotia): next departures in real time and ferry status, from the municipal open data. Unofficial.",
   "type": "module",
   "main": "index.js",
   "scripts": {
@@ -10,7 +10,10 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --test"
+    "test": "node --test --test-timeout=60000",
+    "update-stops": "node scripts/update-stops.mjs",
+    "audit": "npm audit --omit=dev",
+    "cover": "node scripts/cover.mjs"
   },
   "engines": {
     "node": ">=22"
