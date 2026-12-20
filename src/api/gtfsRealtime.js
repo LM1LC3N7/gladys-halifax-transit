@@ -42,7 +42,13 @@
 // -----------------------------------------------------------------------------
 
 /** TripDescriptor.ScheduleRelationship values the integration acts upon. */
-export const TRIP_SCHEDULE_RELATIONSHIP = { SCHEDULED: 0, ADDED: 1, UNSCHEDULED: 2, CANCELED: 3 };
+export const TRIP_SCHEDULE_RELATIONSHIP = {
+  SCHEDULED: 0,
+  ADDED: 1,
+  UNSCHEDULED: 2,
+  CANCELED: 3,
+  DELETED: 7,
+};
 
 /** StopTimeUpdate.ScheduleRelationship values the integration acts upon. */
 export const STOP_SCHEDULE_RELATIONSHIP = { SCHEDULED: 0, SKIPPED: 1, NO_DATA: 2 };
@@ -393,13 +399,18 @@ function readEntity(reader, stopIds) {
  *     arrival: { time?: number, delay?: number } | undefined,
  *     departure: { time?: number, delay?: number } | undefined,
  *   }[],
- * }} the feed timestamp (POSIX seconds) and the matching stop times
+ *   cancelledTripIds: string[],
+ * }} the feed timestamp (POSIX seconds), the matching stop times, and the
+ *   trips cancelled or deleted (any stop)
  */
 export function decodeTripUpdates(buffer, watchedStopIds) {
   const stopIds = new Set(watchedStopIds);
   const reader = new Reader(buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer));
   let timestamp;
   const stopTimes = [];
+  // Every trip cancelled or deleted, watched stop or not: its twin update
+  // (same trip, no relationship) must not show it.
+  const cancelledTripIds = new Set();
 
   forEachField(reader, (field, wire) => {
     if (field === 1 && wire === WIRE.LENGTH_DELIMITED) {
@@ -417,6 +428,16 @@ export function decodeTripUpdates(buffer, watchedStopIds) {
       // An empty watch list still walks the entities, for the header and the
       // well-formedness check: the connection test relies on it.
       const tripUpdate = readEntity(reader.readMessage(), stopIds);
+      const relationship = tripUpdate?.trip.scheduleRelationship;
+      if (
+        relationship === TRIP_SCHEDULE_RELATIONSHIP.CANCELED ||
+        relationship === TRIP_SCHEDULE_RELATIONSHIP.DELETED
+      ) {
+        // The trip id a stop time of this update would carry (below).
+        const id =
+          tripUpdate.trip.tripId || tripUpdate.trip.affectedTripId || tripUpdate.properties.tripId;
+        if (id) cancelledTripIds.add(id);
+      }
       for (const update of tripUpdate?.updates ?? []) {
         stopTimes.push({
           stopId: update.stopId,
@@ -441,7 +462,7 @@ export function decodeTripUpdates(buffer, watchedStopIds) {
     return false;
   });
 
-  return { timestamp, stopTimes };
+  return { timestamp, stopTimes, cancelledTripIds: [...cancelledTripIds] };
 }
 
 // --- Service alerts ------------------------------------------------------------

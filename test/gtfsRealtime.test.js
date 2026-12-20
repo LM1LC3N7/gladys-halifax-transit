@@ -113,7 +113,11 @@ test('skips the fields it does not read and the deleted entities', () => {
 
 test('an empty watch list still walks the feed', () => {
   const feed = encodeFeed({ timestamp: NOW, entities: [{ tripUpdate: { trip: {} } }] });
-  assert.deepEqual(decodeTripUpdates(feed, []), { timestamp: NOW, stopTimes: [] });
+  assert.deepEqual(decodeTripUpdates(feed, []), {
+    timestamp: NOW,
+    stopTimes: [],
+    cancelledTripIds: [],
+  });
 });
 
 test('a truncated payload is reported as a malformed feed', () => {

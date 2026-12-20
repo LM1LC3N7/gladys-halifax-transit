@@ -26,10 +26,10 @@ import {
 } from '../src/devices/outage.js';
 import { NO_DATA_SUMMARY, NO_DEPARTURE_MINUTES } from '../src/devices/stop.js';
 import { clearSceneMemory } from '../src/scenes/triggers.js';
-import { clearRealtimeCache, STALE_FEED_SECONDS } from '../src/api/realtime.js';
+import { clearRealtimeCache, RealtimeApiError, STALE_FEED_SECONDS } from '../src/api/realtime.js';
 import { GtfsRealtimeDecodeError } from '../src/api/gtfsRealtime.js';
 import { clearPauses } from '../src/api/http.js';
-import { fetchLineStatus, LINE_STATUS } from '../src/api/lines.js';
+import { clearLineStatusMemory, fetchLineStatus, LINE_STATUS } from '../src/api/lines.js';
 import { describeStatus } from '../src/status.js';
 import { NETWORK } from '../src/network.js';
 
@@ -76,6 +76,7 @@ beforeEach(() => {
   clearReadings();
   clearSceneMemory();
   clearRealtimeCache();
+  clearLineStatusMemory();
   clearOutages();
   setOutageListener(null);
 });
@@ -106,19 +107,50 @@ test('a header alone (the real empty feed) is "every line normal"', async () => 
   assert.ok(status.lines.every((line) => line.status === LINE_STATUS.NORMAL));
 });
 
-test('an alerts feed older than 10 minutes makes every line unknown, even with alerts', async () => {
+test('an alerts feed older than 10 minutes makes every line unknown, with the cause', async () => {
   const nowMs = Date.UTC(2026, 11, 8, 12);
   const nowSeconds = nowMs / 1000;
-  stubFetch({ [ALERTS]: alertsFeed([lineAlert('alderney')], nowSeconds - STALE_FEED_SECONDS - 1) });
-  const stale = await fetchLineStatus(config, { now: nowMs });
-  assert.ok(stale.lines.every((line) => line.status === LINE_STATUS.UNKNOWN && !line.message));
+  // Literal ages (review r1, M7): 11 minutes is stale, 9 minutes is not.
+  assert.equal(STALE_FEED_SECONDS, 10 * 60);
+  stubFetch({ [ALERTS]: alertsFeed([lineAlert('alderney')], nowSeconds - 11 * 60) });
+  const stale = await fetchLineStatus({ ...config, language: 'fr' }, { now: nowMs });
+  assert.ok(stale.lines.every((line) => line.status === LINE_STATUS.UNKNOWN));
+  assert.ok(
+    stale.lines.every((line) => /n’est plus mis à jour depuis 11 min/.test(line.message)),
+    stale.lines[0].message,
+  );
 
   restoreFetch();
-  stubFetch({
-    [ALERTS]: alertsFeed([lineAlert('alderney')], nowSeconds - STALE_FEED_SECONDS + 30),
-  });
+  stubFetch({ [ALERTS]: alertsFeed([lineAlert('alderney')], nowSeconds - 9 * 60) });
   const fresh = await fetchLineStatus(config, { now: nowMs });
   assert.equal(fresh.lines.find((line) => line.id === 'alderney').status, LINE_STATUS.DISRUPTED);
+});
+
+test('an untrusted alerts header 3 reads in a row fails the read (review r1, M4)', async () => {
+  const nowMs = Date.UTC(2026, 11, 8, 12);
+  const nowSeconds = nowMs / 1000;
+  stubFetch({ [ALERTS]: alertsFeed([], nowSeconds - 11 * 60) });
+  for (let read = 1; read <= 2; read += 1) {
+    const status = await fetchLineStatus(config, { now: nowMs });
+    assert.ok(status.lines.every((line) => line.status === LINE_STATUS.UNKNOWN));
+    assert.match(status.lines[0].message, /n’est plus mis à jour depuis 11 min/);
+  }
+  await assert.rejects(fetchLineStatus(config, { now: nowMs }), (err) => {
+    assert.ok(err instanceof RealtimeApiError);
+    assert.match(err.userMessage.en, /not been updated for 11 min/);
+    return true;
+  });
+  // A trusted header resets the count; an hour ahead counts too.
+  restoreFetch();
+  stubFetch({ [ALERTS]: alertsFeed([], nowSeconds) });
+  await fetchLineStatus(config, { now: nowMs });
+  restoreFetch();
+  stubFetch({ [ALERTS]: alertsFeed([], nowSeconds + 3600) });
+  for (let read = 1; read <= 2; read += 1) {
+    const status = await fetchLineStatus(config, { now: nowMs });
+    assert.match(status.lines[0].message, /daté de 60 min dans le futur/);
+  }
+  await assert.rejects(fetchLineStatus(config, { now: nowMs }), RealtimeApiError);
 });
 
 test('an alerts header dated far in the future is not believed either', async () => {
@@ -269,9 +301,13 @@ test('a feed withdrawn by the municipality: unknown states, and the status says 
   assert.equal(lastState(gladys, `${STOP_ID}:departure_1`), 2);
 
   restoreFetch();
-  stubFetch({ [TRIPS]: { status: 404, body: 'Not Found' } });
+  const calls = stubFetch({ [TRIPS]: { status: 404, body: 'Not Found' } });
   clearRealtimeCache();
   for (let attempt = 0; attempt < 3; attempt += 1) await poll(gladys, STOP_ID);
+  // Paused from the third (review r1, M1): no more requests, the same message.
+  await poll(gladys, STOP_ID);
+  await poll(gladys, STOP_ID);
+  assert.equal(calls.length, 3);
   // No old value stands: the board is unknown, never the last departures.
   assert.equal(lastState(gladys, `${STOP_ID}:departure_1`), NO_DEPARTURE_MINUTES);
   assert.equal(lastText(gladys, `${STOP_ID}:departure_1_route`), '');

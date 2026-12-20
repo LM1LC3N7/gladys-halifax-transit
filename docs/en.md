@@ -58,8 +58,9 @@ are grey: "~12 min" means "scheduled in 12 minutes".
 
 - **Buses and ferries**: the real-time predictions of the municipality
   (GTFS-Realtime, open, no key, HTTPS), read once a minute for all your stops
-  at once. They are rebuilt about every 15 seconds; the integration never
-  reads them more often than every 30 seconds.
+  at once. They are rebuilt about every 15 seconds; at the shortest interval
+  (30 seconds) the integration reads them about every 30 seconds, never more
+  often than every 26 seconds.
 - **Directions and stop descriptions**: the headsign the real-time feed gives
   each trip, and Transitous, a free community service, asked about once a day
   per stop (a restart of the integration asks again).
@@ -78,10 +79,17 @@ say it too.
 
 **The feeds may be withdrawn.** The municipality may add, delete or modify
 its data sets without notice, or restrict access to them. If a feed
-disappears (HTTP 404 or 410, or a web page served in its place), the devices
-show 999 / `Unknown` after 3 reads, never the last departures, and the status
-line says the feed is gone, with the link to the open data page. Watch the
-updates of this integration then.
+disappears (HTTP 404 or 410, a web page or an error document served in its
+place, a redirect loop) or is refused (HTTP 401 or 403), the devices show
+999 / `Unknown` after 3 reads, never the last departures, and the status line
+says the feed is gone or refused, with the link to the open data page. The
+integration then reads it again after 5 minutes, 10, 30, then once an hour,
+until it comes back. Watch the updates of this integration then.
+
+**A stopped feed.** If the real-time feed has not been updated for over 30
+minutes, no departure is shown and the stops fail with a message (999 after
+3 reads). At night, a feed without any trip is normal: the stops show no
+departure, without an error.
 
 ## Watching other stops (work, school…)
 
@@ -132,9 +140,14 @@ are `Alderney Ferry` and `Woodside Ferry`.
 `Disrupted`, `Notice` or `Unknown`) and the **message** of the alert. An
 alert about the whole route with no service, reduced service or major delays
 is a disruption; any other announcement is a notice. Most alerts of the feed
-name a stop (a stop closed for construction, a detour): such an alert about a
-stop of the route is shown as a **notice** of the route, never as a
-disruption. `Unknown`: the alerts feed is more than 10 minutes old, or has
+name a route and a stop (a stop closed for construction, a detour). A ferry
+stops only at its two terminals, so an alert naming a ferry and one of its
+terminals counts like an alert on the whole ferry: a disruption when its
+effect is no service, reduced service or major delays, or when its text says
+the crossings are cancelled or suspended ("cancelled", "canceled",
+"cancellations", "suspended", "no service", "not running"); a notice
+otherwise. `Unknown`: the alerts feed is more than 10 minutes old (its
+message says so; from the third read in a row, the status line too), or has
 not been read for a while. Read on 2026-12-20, the feed held no ferry alert:
 how the municipality announces a ferry cancelled for the weather has not been
 seen yet.
@@ -166,6 +179,8 @@ seen yet.
 | "Stop … is not in the Halifax stop list"            | Check the number on the sign. A brand new stop comes with the next version of the integration.         |
 | "Halifax did not answer well lately: next try in …" | Nothing to do: the integration tries again by itself at that time; the devices show 999 / `Unknown`.   |
 | "The Halifax open data feed is gone"                | The municipality withdrew or moved the feed: watch the updates of this integration.                    |
+| "The Halifax open data server refuses the feed"     | The municipality restricted access to the feed: watch the updates of this integration.                 |
+| "…has not been updated for … min"                   | The municipality's feed has stopped: nothing to do, the devices come back with it.                     |
 | A stop stays at 999                                 | No departure coming (at night), or a route filter matching no route of the stop.                       |
 
 ## Privacy, data and licences
@@ -180,7 +195,7 @@ seen yet.
   ([licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence):
   worldwide, royalty-free, perpetual). The data comes "as is", without any
   guarantee from the municipality.
-- Halifax Transit is a name and mark of the Halifax Regional Municipality;
+- Halifax Transit is or may be a name and mark of the Halifax Regional Municipality;
   this integration is unofficial, not affiliated with nor endorsed by Halifax
   Transit or the municipality.
 - Directions and stop descriptions: [Transitous](https://transitous.org/sources/),

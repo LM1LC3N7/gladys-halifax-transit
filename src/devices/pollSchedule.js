@@ -29,8 +29,22 @@ const lastReads = new Map();
 // drifts a few milliseconds under the nominal interval. Requiring the full
 // interval would then need one EXTRA tick — a 120 s refresh polled on a 60 s
 // tick would land at 180 s — so a tick that is within a tenth of the interval
-// counts as due.
-const TOLERANCE_RATIO = 0.9;
+// counts as due, but never more than TICK_SLACK_MS early: a source ticked by
+// the core AND by the internal loop must not be read a tenth of its interval
+// early, every time.
+const TOLERANCE_RATIO = 0.1;
+export const TICK_SLACK_MS = 5_000;
+
+/**
+ * The shortest time between two reads of a device: its interval, less the
+ * tick tolerance (30 s -> 27 s, 60 s -> 55 s, 300 s -> 295 s, 200 ms -> 180 ms).
+ * The TripUpdates cache lasts a little less (src/api/realtime.js,
+ * `feedMaxAgeMs`), so a tick let through here always reads the feed.
+ * @param {number} intervalMs
+ */
+export function readFloorMs(intervalMs) {
+  return intervalMs - Math.min(intervalMs * TOLERANCE_RATIO, TICK_SLACK_MS);
+}
 
 /**
  * Whether a device is due for an upstream read, and remember that it is.
@@ -47,7 +61,7 @@ const TOLERANCE_RATIO = 0.9;
  */
 export function dueForRead(key, intervalMs, now = performance.now()) {
   const last = lastReads.get(key);
-  if (last !== undefined && now - last < intervalMs * TOLERANCE_RATIO) {
+  if (last !== undefined && now - last < readFloorMs(intervalMs)) {
     return false;
   }
   lastReads.set(key, now);
@@ -74,7 +88,7 @@ export function readFailed(key, intervalMs, now = performance.now()) {
   // Back-date the read so that `dueForRead` says yes RETRY_AFTER_FAILURE_MS
   // from now (with the same tolerance as a regular tick), or after the
   // regular interval when that one is shorter.
-  const head = Math.max(0, (intervalMs - RETRY_AFTER_FAILURE_MS) * TOLERANCE_RATIO);
+  const head = Math.max(0, readFloorMs(intervalMs) - readFloorMs(RETRY_AFTER_FAILURE_MS));
   lastReads.set(key, now - head);
 }
 

@@ -23,8 +23,11 @@ import {
   readBody,
   readBodyJson,
   readBodyText,
+  recordGone,
+  recordHealthy,
   request,
   SourcePausedError,
+  TooManyRedirectsError,
 } from './http.js';
 import {
   GtfsRealtimeDecodeError,
@@ -33,6 +36,7 @@ import {
   TRIP_SCHEDULE_RELATIONSHIP,
 } from './gtfsRealtime.js';
 import { stopPlatformId } from '../config.js';
+import { readFloorMs } from '../devices/pollSchedule.js';
 import { NETWORK } from '../network.js';
 import { normalizeRoute, routeLabel, stopByCode } from './stops.js';
 import { knownStop, tidyHeadsign } from './transitous.js';
@@ -48,9 +52,16 @@ const DEPARTED_GRACE_SECONDS = 30;
 // there is), but the logs say so once.
 export const STALE_FEED_SECONDS = 10 * 60;
 
-// The floor between two reads of the TripUpdates feed. Halifax rebuilds it
+// A TripUpdates feed whose header is older than this has stopped: its
+// predictions are not shown (the read fails with a message, and the outage
+// shows after 3 failures). A night without any trip is not that: the header
+// keeps its date, the board reads "no departure".
+export const DEAD_FEED_SECONDS = 30 * 60;
+
+// The shortest refresh interval of the TripUpdates feed. Halifax rebuilds it
 // about every 15 s (Last-Modified 04:46:31, 04:46:46, 04:47:01 UTC on
-// 2026-12-20): 30 s stays above the data, and is never read again sooner.
+// 2026-12-20): at 30 s the feed is read about every 30 s (never under 26 s,
+// `feedMaxAgeMs`), still slower than the data.
 export const FEED_REBUILD_MS = 30_000;
 
 // A network without a real-time feed (RTC Québec) never reads one: the label
@@ -110,6 +121,14 @@ export function realtimeErrorFor(status, body, feed) {
       },
     });
   }
+  // An open feed refused: access restricted by the municipality (its licence
+  // allows it), never a key to check.
+  if (!keyed && (status === 401 || status === 403)) {
+    return new RealtimeApiError(`${message} (open feed refused)`, {
+      status,
+      userMessage: FEED_REFUSED_MESSAGE,
+    });
+  }
   if (keyed && (status === 401 || status === 403 || text.includes('key'))) {
     return new RealtimeApiError(`${message} (key refused)`, {
       status,
@@ -136,6 +155,40 @@ export const FEED_GONE_MESSAGE = {
   fr: `Le flux de données ouvertes de ${NETWORK.operator} a disparu (retiré ou déplacé) : aucun passage ni état ne peut être lu. Consultez la page des données ouvertes (${NETWORK.realtime?.portal}) et les mises à jour de cette intégration.`,
 };
 
+/** What the user reads when an open feed is refused (401, 403). */
+export const FEED_REFUSED_MESSAGE = {
+  en: `The ${NETWORK.operator} open data server refuses the feed (access restricted or withdrawn): no departure nor status can be read. Check the open data page (${NETWORK.realtime?.portal}) and the updates of this integration.`,
+  fr: `Le serveur de données ouvertes de ${NETWORK.operator} refuse le flux (accès restreint ou retiré) : aucun passage ni état ne peut être lu. Consultez la page des données ouvertes (${NETWORK.realtime?.portal}) et les mises à jour de cette intégration.`,
+};
+
+/** The message of each "gone" reason of src/api/http.js `recordGone`. */
+const GONE_MESSAGES = { gone: FEED_GONE_MESSAGE, refused: FEED_REFUSED_MESSAGE };
+
+/**
+ * One more "gone" read of a feed (paused from the third in a row, growing up
+ * to an hour), as the error the user reads.
+ * @param {string} url
+ * @param {'gone' | 'refused'} reason
+ * @param {RealtimeApiError} error
+ */
+function gone(url, reason, error) {
+  recordGone(url, reason);
+  return error;
+}
+
+/**
+ * A body that is a document (a web page, an XML or JSON error) rather than a
+ * GTFS-Realtime feed: a feed never starts so (its first byte is a field tag,
+ * `<` and `{` are none), whatever the Content-Type says.
+ * @param {Uint8Array} bytes
+ */
+export function looksLikeDocument(bytes) {
+  const head = new TextDecoder().decode(bytes.subarray(0, 256));
+  return /^(?:[ \t\r\n]*<(?:!doctype|html|\?xml|head|body)\b|<[A-Za-z!?]|[ \t\r\n]*\{\s*"[^"]{1,64}"\s*:)/i.test(
+    head,
+  );
+}
+
 /**
  * GET one feed with the user's key (none for an open feed).
  *
@@ -156,6 +209,20 @@ async function get(config, url, feed, accept) {
       headers: { ...authorized.headers, Accept: accept },
     });
   } catch (err) {
+    if (err instanceof SourcePausedError && GONE_MESSAGES[err.gone]) {
+      throw new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message} (${err.gone})`, {
+        userMessage: GONE_MESSAGES[err.gone],
+      });
+    }
+    if (err instanceof TooManyRedirectsError) {
+      throw gone(
+        authorized.url,
+        'gone',
+        new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message} (moved)`, {
+          userMessage: FEED_GONE_MESSAGE,
+        }),
+      );
+    }
     if (err instanceof SourcePausedError) {
       const minutes = Math.max(1, Math.ceil(err.retryInMs / 60_000));
       throw new RealtimeApiError(`${NETWORK.operator} ${feed} feed: ${err.message}`, {
@@ -172,18 +239,26 @@ async function get(config, url, feed, accept) {
   }
   if (!response.ok) {
     const body = await readBodyText(response, MAX_ERROR_BODY_BYTES).catch(() => '');
-    throw realtimeErrorFor(response.status, body, feed);
+    const error = realtimeErrorFor(response.status, body, feed);
+    const reason = Object.keys(GONE_MESSAGES).find(
+      (key) => GONE_MESSAGES[key] === error.userMessage,
+    );
+    throw reason ? gone(authorized.url, reason, error) : error;
   }
   // A web page served in place of the feed (a portal page after a redirect,
   // a "dataset removed" notice) is the feed gone, never an empty board.
   if (/^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
     await response.body?.cancel().catch(() => {});
-    throw new RealtimeApiError(
-      `${NETWORK.operator} ${feed} feed answered a web page (feed gone or moved)`,
-      { status: response.status, userMessage: FEED_GONE_MESSAGE },
+    throw gone(
+      authorized.url,
+      'gone',
+      new RealtimeApiError(
+        `${NETWORK.operator} ${feed} feed answered a web page (feed gone or moved)`,
+        { status: response.status, userMessage: FEED_GONE_MESSAGE },
+      ),
     );
   }
-  return response;
+  return { response, url: authorized.url };
 }
 
 /**
@@ -203,8 +278,22 @@ export async function readFeed(
   // as application/protocol-buffer.
   accept = 'application/x-protobuf, application/octet-stream;q=0.9, */*;q=0.8',
 ) {
-  const response = await get(config, url, feed, accept);
-  return readBody(response);
+  const { response, url: sent } = await get(config, url, feed, accept);
+  const bytes = await readBody(response);
+  // A web page or an error document served as a feed (any Content-Type) is
+  // the feed gone, never a feed that failed to decode. Not for a JSON feed.
+  if (!/json/i.test(accept) && looksLikeDocument(bytes)) {
+    throw gone(
+      sent,
+      'gone',
+      new RealtimeApiError(
+        `${NETWORK.operator} ${feed} feed answered a document, not a feed (feed gone or moved)`,
+        { status: response.status, userMessage: FEED_GONE_MESSAGE },
+      ),
+    );
+  }
+  if (bytes.length > 0) recordHealthy(sent);
+  return bytes;
 }
 
 /**
@@ -216,8 +305,10 @@ export async function readFeed(
  * @returns {Promise<string>}
  */
 export async function readText(config, url, feed) {
-  const response = await get(config, url, feed, 'text/xml');
-  return readBodyText(response);
+  const { response, url: sent } = await get(config, url, feed, 'text/xml');
+  const text = await readBodyText(response);
+  recordHealthy(sent);
+  return text;
 }
 
 /**
@@ -229,9 +320,11 @@ export async function readText(config, url, feed) {
  * @returns {Promise<any>}
  */
 export async function readJson(config, url, feed) {
-  const response = await get(config, url, feed, 'application/json');
+  const { response, url: sent } = await get(config, url, feed, 'application/json');
   try {
-    return await readBodyJson(response);
+    const json = await readBodyJson(response);
+    recordHealthy(sent);
+    return json;
   } catch {
     throw new RealtimeApiError(
       `${NETWORK.operator} ${feed} feed answered something else than JSON`,
@@ -252,11 +345,14 @@ export function redact(text, key) {
 // --- Departures --------------------------------------------------------------
 
 /**
- * The decoded feed, shared by every stop for one refresh interval.
- * @type {{ at: number, key: string, stopTimes: object[], timestamp?: number } | null}
+ * The last read of the TripUpdates feed: its bytes, and their decoding per set
+ * of watched stop_ids (a device added within the interval decodes the same
+ * bytes again, without a read).
+ * @type {{ at: number, mono: number, apiKey: string, buffer: Uint8Array,
+ *   decoded: Map<string, object> } | null}
  */
 let feedCache = null;
-/** @type {{ key: string, promise: Promise<object> } | null} */
+/** @type {{ apiKey: string, promise: Promise<object> } | null} */
 let feedInFlight = null;
 let staleFeedReported = false;
 let missingRouteReported = false;
@@ -304,22 +400,54 @@ function watchedStopIds(stops) {
 export const STALE_FEED_MAX_MS = 5 * 60_000;
 
 /**
- * Read and decode the network feed for every watched stop.
- * @param {ReturnType<import('../config.js').normalizeConfig>} config
- * @param {{ id: string }[]} stops
+ * The feed of a cache entry decoded for a set of watched stop_ids (memoized
+ * per set). Throws GtfsRealtimeDecodeError on a corrupt feed.
+ * @param {{ at: number, mono: number, buffer: Uint8Array, decoded: Map<string, object> }} entry
+ * @param {string[]} stopIds
  */
-async function readTripUpdates(config, stops) {
-  const stopIds = watchedStopIds(stops);
+function decodedFor(entry, stopIds) {
+  const key = stopIds.join(',');
+  let feed = entry.decoded.get(key);
+  if (!feed) {
+    const decoded = decodeTripUpdates(entry.buffer, stopIds);
+    logger.debug(
+      `TripUpdates: ${entry.buffer.length} bytes, ${decoded.stopTimes.length} stop time(s) ` +
+        `for ${stopIds.length} watched stop id(s)`,
+    );
+    feed = { at: entry.at, mono: entry.mono, key, ...decoded };
+    entry.decoded.set(key, feed);
+  }
+  return feed;
+}
+
+/**
+ * Read the network feed, and decode it for the stops of the first asker (a
+ * corrupt feed fails here, before it is cached).
+ * @param {ReturnType<import('../config.js').normalizeConfig>} config
+ * @param {string[]} stopIds
+ * @param {{ now: number, mono: number }} clock
+ */
+async function readTripUpdates(config, stopIds, { now, mono }) {
   const buffer = await readFeed(config, NETWORK.realtime.tripUpdatesUrl, 'TripUpdates');
   // An empty body decodes as a feed without any trip: every board would go
   // blank.
   if (buffer.length === 0) throw new GtfsRealtimeDecodeError('empty feed');
-  const decoded = decodeTripUpdates(buffer, stopIds);
-  logger.debug(
-    `TripUpdates: ${buffer.length} bytes, ${decoded.stopTimes.length} stop time(s) ` +
-      `for ${stopIds.length} watched stop id(s)`,
-  );
-  return decoded;
+  const entry = { at: now, mono, apiKey: config.api_key, buffer, decoded: new Map() };
+  decodedFor(entry, stopIds);
+  return entry;
+}
+
+/**
+ * How long a read of the TripUpdates stands for the next asker: a little
+ * under the shortest gap the poll schedule lets two reads of a device through
+ * (`readFloorMs`: 27 s for 30 s, 55 s for 60 s), so a tick the schedule lets
+ * through always finds the cache expired and reads the feed — never a 30 s
+ * refresh served the same feed twice, a minute old. The second of margin
+ * covers the time between the schedule's clock reading and this one.
+ * @param {ReturnType<import('../config.js').normalizeConfig>} config
+ */
+export function feedMaxAgeMs(config) {
+  return readFloorMs(Math.max(config.departures_poll_frequency * 1000, FEED_REBUILD_MS)) - 1_000;
 }
 
 /**
@@ -327,7 +455,7 @@ async function readTripUpdates(config, stops) {
  * number of stops asking, and once for concurrent askers.
  *
  * @param {ReturnType<import('../config.js').normalizeConfig>} config
- * @param {{ now?: number, fresh?: boolean, stops?: { id: string }[] }} [options]
+ * @param {{ now?: number, mono?: number, fresh?: boolean, stops?: { id: string }[] }} [options]
  *   `fresh` skips the cache (the connection test must reach the API, not the
  *   last poll); `stops` the stops to decode (every polled one)
  */
@@ -340,45 +468,42 @@ export async function getTripUpdates(
     stops = [...config.watched.stops, ...polledStops],
   } = {},
 ) {
-  const key = `${config.api_key}\u0000${watchedStopIds(stops).join(',')}`;
-  // A tenth of the interval of tolerance, like the poll schedule: the poll of
-  // the last stop of a cycle must not trigger a second read of the feed. But
-  // never under FEED_REBUILD_MS: at the 30 s minimum, the tolerance would
-  // read every 27 s a feed the operator rebuilds every 30 s.
-  const maxAgeMs = Math.max(config.departures_poll_frequency * 1000 * 0.9, FEED_REBUILD_MS);
+  const stopIds = watchedStopIds(stops);
+  const apiKey = config.api_key;
   // The age of the cache is read on the monotonic clock (`mono`): a wall
   // clock set back must not keep an old feed "fresh" until it catches up.
-  if (!fresh && feedCache && feedCache.key === key && mono - feedCache.mono < maxAgeMs) {
-    return feedCache;
+  if (!fresh && feedCache?.apiKey === apiKey && mono - feedCache.mono < feedMaxAgeMs(config)) {
+    return decodedFor(feedCache, stopIds);
   }
-  if (!fresh && feedInFlight && feedInFlight.key === key) {
-    return feedInFlight.promise;
-  }
-  const promise = readTripUpdates(config, stops)
-    .then((decoded) => {
-      feedCache = { at: now, mono, key, ...decoded };
-      return feedCache;
-    })
-    .catch((err) => {
-      const lastGood = feedCache?.key === key ? feedCache : null;
-      if (
-        err instanceof GtfsRealtimeDecodeError &&
-        lastGood &&
-        mono - lastGood.mono < STALE_FEED_MAX_MS
-      ) {
-        // The cache keeps its age: the next poll reads the feed again.
-        logger.debug(`TripUpdates: ${err.message}, the last good read stands in`);
-        return lastGood;
-      }
-      throw err;
-    })
-    .finally(() => {
-      if (feedInFlight?.promise === promise) {
-        feedInFlight = null;
-      }
+  const lastGood = feedCache?.apiKey === apiKey ? feedCache : null;
+  // The feed being read for another asker (the same stops or not) is waited
+  // for: its bytes serve this one too.
+  let promise = !fresh && feedInFlight?.apiKey === apiKey ? feedInFlight.promise : null;
+  if (!promise) {
+    promise = readTripUpdates(config, stopIds, { now, mono }).then((entry) => {
+      feedCache = entry;
+      return entry;
     });
-  feedInFlight = { key, promise };
-  return promise;
+    const settled = promise.finally(() => {
+      if (feedInFlight?.promise === promise) feedInFlight = null;
+    });
+    settled.catch(() => {});
+    feedInFlight = { apiKey, promise };
+  }
+  try {
+    return decodedFor(await promise, stopIds);
+  } catch (err) {
+    if (
+      err instanceof GtfsRealtimeDecodeError &&
+      lastGood &&
+      mono - lastGood.mono < STALE_FEED_MAX_MS
+    ) {
+      // The cache keeps its age: the next poll reads the feed again.
+      logger.debug(`TripUpdates: ${err.message}, the last good read stands in`);
+      return decodedFor(lastGood, stopIds);
+    }
+    throw err;
+  }
 }
 
 /**
@@ -393,12 +518,19 @@ export function routeOfHeadsign(headsign) {
   return first ? routeLabel(first[1]) : null;
 }
 
+/** A trip that does not run: CANCELED, or DELETED (as if never scheduled). */
+const CANCELLED = new Set([
+  TRIP_SCHEDULE_RELATIONSHIP.CANCELED,
+  TRIP_SCHEDULE_RELATIONSHIP.DELETED,
+]);
+
 /**
  * The upcoming departures of one watched stop, soonest first, route filter
  * applied.
  *
  * A departure is a stop time update of the feed for one of the stop's
- * stop_ids, from a trip that is not cancelled, which the vehicle does not
+ * stop_ids, from a trip that is not cancelled (nor deleted, in any of its
+ * updates), which the vehicle does not
  * skip, and which carries a time. The route comes from the trip's route_id
  * (the stop table names it); a feed that omits it is completed from the trips
  * Transitous saw at the stop, which also give the direction when the feed
@@ -421,10 +553,14 @@ export function departuresFromFeed(feed, stop, nowSeconds) {
     const headsigns = known?.routes?.find((entry) => entry.route === route)?.headsigns ?? [];
     return headsigns.length === 1 ? headsigns[0] : '';
   };
+  // A trip cancelled in one update is cancelled in its twin too (Halifax sends
+  // some trips twice, the cancellation on one of them only).
+  const cancelled = new Set(feed.cancelledTripIds ?? []);
   const departures = [];
   for (const stopTime of feed.stopTimes) {
     if (!ids.has(stopTime.stopId)) continue;
-    if (stopTime.tripScheduleRelationship === TRIP_SCHEDULE_RELATIONSHIP.CANCELED) continue;
+    if (CANCELLED.has(stopTime.tripScheduleRelationship)) continue;
+    if (stopTime.tripId && cancelled.has(stopTime.tripId)) continue;
     if (stopTime.scheduleRelationship === STOP_SCHEDULE_RELATIONSHIP.SKIPPED) continue;
     const event = stopTime.departure?.time ? stopTime.departure : stopTime.arrival;
     if (!event?.time) continue;
@@ -518,6 +654,15 @@ export async function fetchDepartures(
         stops: stops ?? [...config.watched.stops, ...polledStops, stop],
       });
   const nowSeconds = Math.floor(now / 1000);
+  if (feed.timestamp && nowSeconds - feed.timestamp > DEAD_FEED_SECONDS) {
+    const minutes = Math.round((nowSeconds - feed.timestamp) / 60);
+    throw new RealtimeApiError(`${NETWORK.operator} TripUpdates feed is ${minutes} minutes old`, {
+      userMessage: {
+        en: `The ${NETWORK.operator} real-time feed has not been updated for ${minutes} min: no departure is shown.`,
+        fr: `Le flux temps réel de ${NETWORK.operator} n’est plus mis à jour depuis ${minutes} min : aucun passage n’est affiché.`,
+      },
+    });
+  }
   if (feed.timestamp && nowSeconds - feed.timestamp > STALE_FEED_SECONDS && !staleFeedReported) {
     staleFeedReported = true;
     logger.warn(

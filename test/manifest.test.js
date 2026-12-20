@@ -482,7 +482,7 @@ test("no displayed name carries the operator's brand (the licence excludes names
     const text = await read(path);
     assert.match(
       text,
-      /Halifax Transit is a name and mark|Halifax Transit est un nom et une marque/,
+      /Halifax Transit is or may be a name and mark|Halifax Transit est ou peut être un nom et une marque/,
       path,
     );
     assert.match(

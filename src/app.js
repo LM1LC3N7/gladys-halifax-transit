@@ -22,6 +22,7 @@ import { clearReadings } from './devices/readings.js';
 import { clearOutages, setOutageListener } from './devices/outage.js';
 import { startRefreshLoop, stopRefreshLoop } from './devices/refreshLoop.js';
 import { clearRealtimeCache } from './api/realtime.js';
+import { clearLineStatusMemory } from './api/lines.js';
 import { clearBikeCache } from './api/bikes.js';
 import { loadPauses, stopPauses } from './api/http.js';
 import { createConfigLoader } from './configLoader.js';
@@ -131,6 +132,7 @@ export function createApp({
       // The key or the watch lists may have changed: anything cached or
       // remembered under the previous configuration is now suspect.
       clearRealtimeCache();
+      clearLineStatusMemory();
       clearBikeCache();
       clearPollSchedule();
       clearReadings();

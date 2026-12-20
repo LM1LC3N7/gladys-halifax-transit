@@ -122,7 +122,10 @@ export const NETWORK = {
     // The short names are the numbers riders read ("10A", "320"); the two
     // ferries are "FerD" and "FerW" in the GTFS.
     routeLabel: (route) =>
-      ({ FerD: 'Alderney Ferry', FerW: 'Woodside Ferry' })[route.route_id] ?? null,
+      new Map([
+        ['FerD', 'Alderney Ferry'],
+        ['FerW', 'Woodside Ferry'],
+      ]).get(route.route_id) ?? null,
   },
 
   /** Transitous ids are the GTFS ids behind this prefix: `ca-Halifax-Transit_7285`. */
@@ -183,18 +186,23 @@ export const NETWORK = {
 
   /**
    * The two harbour ferries, whose alerts make the "lines" device. `routeIds`
-   * are the GTFS route_id values. The `id` keys are forever: Gladys keys the
+   * are the GTFS route_id values. `terminalsOnly`: every stop of the route is
+   * one of its two terminals (1073-1075), so an alert naming the route and a
+   * stop is read like a route alert — a ferry terminal out of service is the
+   * crossing out of service (src/api/lines.js). The `id` keys are forever: Gladys keys the
    * features, the history and the scenes on them.
    */
   lines: [
     {
       id: 'alderney',
       routeIds: ['FerD'],
+      terminalsOnly: true,
       name: { en: 'Alderney ferry', fr: 'Ferry Alderney' },
     },
     {
       id: 'woodside',
       routeIds: ['FerW'],
+      terminalsOnly: true,
       name: { en: 'Woodside ferry', fr: 'Ferry Woodside' },
     },
   ],

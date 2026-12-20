@@ -26,9 +26,20 @@ import {
   setHttpClock,
   SourcePausedError,
   stopPauses,
+  GONE_PAUSES_MS,
+  gonePauseFor,
+  MAX_REDIRECTS,
+  TooManyRedirectsError,
 } from '../src/api/http.js';
 import { restoreFetch, stubFetch } from './helpers/stubFetch.js';
-import { getTripUpdates, clearRealtimeCache, RealtimeApiError } from '../src/api/realtime.js';
+import {
+  getTripUpdates,
+  clearRealtimeCache,
+  FEED_GONE_MESSAGE,
+  FEED_REFUSED_MESSAGE,
+  RealtimeApiError,
+} from '../src/api/realtime.js';
+import { encodeFeed } from './helpers/gtfsRealtimeEncoder.js';
 import { normalizeConfig } from '../src/config.js';
 import { NETWORK } from '../src/network.js';
 
@@ -222,6 +233,141 @@ async function dataDir(t) {
   setDataDir(dir);
   return dir;
 }
+
+// --- A feed gone (review r1, M1) -----------------------------------------------
+
+/** A stub whose answer the test changes, without clearing the pauses. */
+function switchable(first) {
+  const state = { answer: first };
+  const calls = stubFetch({ '/TripUpdates': () => state.answer });
+  return { state, calls };
+}
+
+const MIN = 60_000;
+const goneRead = (config, message = FEED_GONE_MESSAGE) =>
+  assert.rejects(getTripUpdates(config, { fresh: true }), (err) => {
+    assert.ok(err instanceof RealtimeApiError, String(err));
+    assert.deepEqual(err.userMessage, message);
+    return true;
+  });
+
+test('a feed gone 3 reads in a row is paused 5, 10, 30 then 60 min, said gone, lifted by a feed', async () => {
+  assert.deepEqual(GONE_PAUSES_MS, [5 * MIN, 10 * MIN, 30 * MIN, 60 * MIN]);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 50].map(gonePauseFor), [
+    0,
+    0,
+    5 * MIN,
+    10 * MIN,
+    30 * MIN,
+    60 * MIN,
+    60 * MIN,
+    60 * MIN,
+  ]);
+  const config = normalizeConfig({ stops: '8331' });
+  const { state, calls } = switchable({ status: 404, body: 'Not Found' });
+  await goneRead(config);
+  await goneRead(config);
+  assert.equal(pausedFor(TRIPS), 0, 'two reads: no pause yet');
+  await goneRead(config);
+  assert.equal(pausedFor(TRIPS), 5 * MIN);
+  // Paused: nothing sent, and the user still reads that the feed is gone.
+  await goneRead(config);
+  assert.equal(calls.length, 3);
+  for (const minutes of [10, 30, 60, 60]) {
+    clock.advance(pausedFor(TRIPS));
+    await goneRead(config);
+    assert.equal(pausedFor(TRIPS), minutes * MIN, `${minutes} min`);
+  }
+  assert.equal(calls.length, 7);
+  // The feed back: the pause and the count are lifted.
+  clock.advance(pausedFor(TRIPS));
+  state.answer = encodeFeed({ timestamp: Math.floor(clock.wall / 1000), entities: [] });
+  await getTripUpdates(config, { fresh: true });
+  assert.equal(pausedFor(TRIPS), 0);
+  state.answer = { status: 410, body: '' };
+  await goneRead(config);
+  await goneRead(config);
+  assert.equal(pausedFor(TRIPS), 0, 'counted again from one');
+});
+
+test('403, a web page in octet-stream and a redirect loop count as gone too, in a row', async () => {
+  const config = normalizeConfig({ stops: '8331' });
+  const { state, calls } = switchable({ status: 403, body: 'Forbidden' });
+  await goneRead(config, FEED_REFUSED_MESSAGE);
+  state.answer = {
+    status: 200,
+    body: '<!DOCTYPE html><html>Dataset removed</html>',
+    headers: { 'Content-Type': 'application/octet-stream' },
+  };
+  await goneRead(config);
+  state.answer = { status: 401, body: '' };
+  await goneRead(config, FEED_REFUSED_MESSAGE);
+  assert.equal(pausedFor(TRIPS), 5 * MIN);
+  // The pause says why: refused, the last reason.
+  await goneRead(config, FEED_REFUSED_MESSAGE);
+  assert.equal(calls.length, 3);
+
+  // A redirect loop: MAX_REDIRECTS hops followed, then gone.
+  clearPauses();
+  state.answer = { status: 302, body: '', headers: { Location: '/TripUpdates/again.pb' } };
+  await goneRead(config);
+  assert.equal(calls.length, 3 + 1 + MAX_REDIRECTS);
+  assert.ok(calls.slice(3).every((call) => call.url.startsWith('https://')));
+  await assert.rejects(request(TRIPS), TooManyRedirectsError);
+});
+
+test('a redirect is followed: relative, and to another origin without the request headers', async () => {
+  const seen = [];
+  globalThis.fetch = async (url, options = {}) => {
+    seen.push({ url: String(url), headers: options.headers, redirect: options.redirect });
+    if (seen.length === 1) {
+      return new Response(null, { status: 301, headers: { Location: '/moved/TripUpdates.pb' } });
+    }
+    if (seen.length === 2) {
+      return new Response(null, {
+        status: 307,
+        headers: { Location: 'https://cdn.example.org/TripUpdates.pb' },
+      });
+    }
+    return new Response(new Uint8Array([1, 2, 3]));
+  };
+  const response = await request(TRIPS, { headers: { Accept: 'x/y', 'X-Key': 'k' } });
+  assert.equal(response.status, 200);
+  assert.equal(seen[1].url, `${new URL(TRIPS).origin}/moved/TripUpdates.pb`);
+  assert.equal(seen[1].headers['X-Key'], 'k');
+  assert.equal(seen[2].url, 'https://cdn.example.org/TripUpdates.pb');
+  assert.equal(seen[2].headers['X-Key'], undefined);
+  assert.equal(seen[2].headers.Accept, 'x/y');
+  assert.ok(seen.every((call) => call.redirect === 'manual'));
+});
+
+test('a gone pause survives a restart with its count: the next one keeps growing', async (t) => {
+  const dir = await dataDir(t);
+  await loadPauses();
+  const config = normalizeConfig({ stops: '8331' });
+  switchable({ status: 404, body: '' });
+  for (let read = 0; read < 4; read += 1) {
+    await goneRead(config);
+    clock.advance(pausedFor(TRIPS));
+  }
+  // 4 reads: the second pause (10 min), now over; one more: 30 min.
+  await goneRead(config);
+  assert.equal(pausedFor(TRIPS), 30 * MIN);
+  await stopPauses();
+  const saved = JSON.parse(await readFile(join(dir, 'pauses.json'), 'utf8'));
+  const entry = Object.values(saved.pauses)[0];
+  assert.equal(entry.gone, 'gone');
+  assert.equal(entry.goneReads, 5);
+
+  await resetPauseStore();
+  clock.mono = 5;
+  await loadPauses();
+  assert.equal(pausedFor(TRIPS), 30 * MIN);
+  await goneRead(config);
+  clock.advance(pausedFor(TRIPS));
+  await goneRead(config);
+  assert.equal(pausedFor(TRIPS), 60 * MIN);
+});
 
 test('a pause survives a restart, dated on the wall clock', async (t) => {
   const dir = await dataDir(t);

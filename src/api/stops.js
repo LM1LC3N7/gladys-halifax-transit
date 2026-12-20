@@ -91,7 +91,10 @@ export function stopByCode(code) {
  */
 export function routeLabel(routeId) {
   if (routeId === undefined || routeId === null) return null;
-  return loadRoutes()[String(routeId)] ?? null;
+  // The id comes from the feed: "constructor" or "toString" is no route.
+  const table = loadRoutes();
+  const key = String(routeId);
+  return Object.hasOwn(table, key) ? table[key] : null;
 }
 
 /**

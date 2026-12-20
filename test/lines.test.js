@@ -5,6 +5,7 @@
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clearLineStatusMemory,
   classifyAlert,
   fetchLineStatus,
   boundMessage,
@@ -30,7 +31,10 @@ const statuses = (status) => Object.fromEntries(status.lines.map((line) => [line
 const read = (alerts, language = 'en') =>
   parseAlerts(decodeAlerts(alertsFeed(alerts)), { language, now: NOW_MS });
 
-beforeEach(() => clearRealtimeCache());
+beforeEach(() => {
+  clearRealtimeCache();
+  clearLineStatusMemory();
+});
 afterEach(() => restoreFetch());
 
 test('no alert: every line runs normally', () => {
@@ -65,11 +69,13 @@ test('accessibility and future alerts leave the line running', () => {
   assert.ok(status.lines.every((line) => line.status === LINE_STATUS.NORMAL));
 });
 
-test('an alert naming a stop of the route is a notice, never a disruption', () => {
-  // Most alerts of the feed name a route AND a stop (stop closures, detours).
+test('a ferry alert naming a terminal is read by its effect and words (review r1, M2)', () => {
+  // Every live alert of the feed names a route AND a stop, with OTHER_EFFECT
+  // (7). A ferry's stops are its terminals: a terminal out of service is the
+  // crossing out of service.
   const closed = lineAlert('woodside', 'Ferry Stop - Woodside closed for construction.', {
-    effect: 1, // NO_SERVICE, at that stop
-    severity: 4,
+    effect: 7, // OTHER_EFFECT
+    severity: 3,
     informedEntities: [{ routeId: routeOf('woodside'), stopId: '1075' }],
   });
   const status = read([closed]);
@@ -79,6 +85,27 @@ test('an alert naming a stop of the route is a notice, never a disruption', () =
     'Ferry Stop - Woodside closed for construction.',
   );
   assert.equal(statuses(status).alderney, LINE_STATUS.NORMAL);
+  // NO_SERVICE at the terminal: the ferry is disrupted (the review's case).
+  const noService = lineAlert('alderney', 'No service at Alderney terminal.', {
+    effect: 1,
+    severity: 3,
+    informedEntities: [{ routeId: 'FerD', stopId: '1074' }],
+  });
+  assert.equal(statuses(read([noService])).alderney, LINE_STATUS.DISRUPTED);
+  // OTHER_EFFECT, but the words say the crossings are cancelled.
+  for (const text of [
+    'Alderney ferry cancelled due to weather',
+    'Woodside Ferry: 7:15 crossing canceled',
+    'Ferry service suspended (high winds)',
+    'Cancellations on the Alderney ferry',
+  ]) {
+    const alert = lineAlert('alderney', text, {
+      effect: 7,
+      severity: 3,
+      informedEntities: [{ routeId: 'FerD', stopId: '1073' }],
+    });
+    assert.equal(statuses(read([alert])).alderney, LINE_STATUS.DISRUPTED, text);
+  }
   // A route-wide alert of the same line still wins over the stop notice.
   const both = read([closed, lineAlert('woodside', 'No Woodside ferry today.')]);
   assert.equal(statuses(both).woodside, LINE_STATUS.DISRUPTED);
@@ -86,6 +113,12 @@ test('an alert naming a stop of the route is a notice, never a disruption', () =
     both.lines.find((line) => line.id === 'woodside').message,
     'No Woodside ferry today.',
   );
+  // The words never disrupt a ferry an alert does not name.
+  const bus = lineAlert('woodside', 'Route 10 trips cancelled', {
+    effect: 7,
+    informedEntities: [{ routeId: '10', stopId: '1075' }],
+  });
+  assert.equal(statuses(read([bus])).woodside, LINE_STATUS.NORMAL);
   // The sisters' rule, kept in the code: a stop alert leaves the line alone.
   const sisters = parseAlerts(decodeAlerts(alertsFeed([closed])), {
     language: 'en',
@@ -93,6 +126,36 @@ test('an alert naming a stop of the route is a notice, never a disruption', () =
     stopAlertsAsNotices: false,
   });
   assert.equal(statuses(sisters).woodside, LINE_STATUS.NORMAL);
+});
+
+test('the ferries are the GTFS routes FerD and FerW (review r1, M7)', () => {
+  // Literal ids, read in the static GTFS of 2026-11 (route_type 4): a typo in
+  // src/network.js would leave the ferries "Normal" forever.
+  assert.deepEqual(
+    NETWORK.lines.map((line) => [line.id, line.routeIds]),
+    [
+      ['alderney', ['FerD']],
+      ['woodside', ['FerW']],
+    ],
+  );
+  const status = read([
+    {
+      effect: 1,
+      informedEntities: [{ routeId: 'FerD' }],
+      headerText: [{ text: 'No Alderney ferry', language: 'en' }],
+    },
+    {
+      effect: 6,
+      informedEntities: [{ routeId: 'FerW' }],
+      headerText: [{ text: 'Woodside on a holiday schedule', language: 'en' }],
+    },
+  ]);
+  assert.deepEqual(statuses(status), {
+    alderney: LINE_STATUS.DISRUPTED,
+    woodside: LINE_STATUS.NOTICE,
+  });
+  // Nothing of the network's own fields leaks into a published line.
+  assert.ok(status.lines.every((line) => !('terminalsOnly' in line) && !('routeIds' in line)));
 });
 
 test('a detour is a notice, the worst status wins, messages of that status only', () => {

@@ -110,14 +110,14 @@
   {
     "name": "feed cache aged on the wall clock",
     "file": "src/api/realtime.js",
-    "from": "mono - feedCache.mono < maxAgeMs",
-    "to": "now - feedCache.at < maxAgeMs"
+    "from": "mono - feedCache.mono < feedMaxAgeMs(config)",
+    "to": "now - feedCache.at < feedMaxAgeMs(config)"
   },
   {
-    "name": "a stop alert disrupts the line",
+    "name": "a ferry stop alert is only a notice (r1 M2)",
     "file": "src/api/lines.js",
-    "from": "...[...noticed].map((id) => [id, LINE_STATUS.NOTICE]),",
-    "to": "...[...noticed].map((id) => [id, routeStatus]),"
+    "from": "terminalsOnly.has(id) ? terminalStatus : LINE_STATUS.NOTICE",
+    "to": "LINE_STATUS.NOTICE"
   },
   {
     "name": "JSON deleted alert kept",
@@ -176,8 +176,8 @@
   {
     "name": "future alerts header believed",
     "file": "src/api/lines.js",
-    "from": " || age < -FUTURE_TOLERANCE_SECONDS",
-    "to": ""
+    "from": "if (!lineAlerts && age < -FUTURE_TOLERANCE_SECONDS)",
+    "to": "if (false)"
   },
   {
     "name": "line messages run together",
@@ -248,8 +248,8 @@
   {
     "name": "ferry route ids not named",
     "file": "src/network.js",
-    "from": "({ FerD: 'Alderney Ferry', FerW: 'Woodside Ferry' })[route.route_id] ?? null",
-    "to": "null"
+    "from": "['FerW', 'Woodside Ferry'],",
+    "to": "['FerX', 'Woodside Ferry'],"
   },
   {
     "name": "trip_properties trip_id not read",
@@ -298,5 +298,143 @@
     "file": "src/status.js",
     "from": "  const credit = NETWORK.attribution\n",
     "to": "  const credit = false\n"
+  },
+  {
+    "name": "r1 I1: cache aged a tenth of the interval, not under the schedule floor",
+    "file": "src/api/realtime.js",
+    "from": "return readFloorMs(Math.max(config.departures_poll_frequency * 1000, FEED_REBUILD_MS)) - 1_000;",
+    "to": "return Math.max(config.departures_poll_frequency * 1000 * 0.9, FEED_REBUILD_MS);"
+  },
+  {
+    "name": "r1 I1: tick tolerance not capped at 5 s",
+    "file": "src/devices/pollSchedule.js",
+    "from": "Math.min(intervalMs * TOLERANCE_RATIO, TICK_SLACK_MS)",
+    "to": "intervalMs * TOLERANCE_RATIO"
+  },
+  {
+    "name": "r1 M1: a gone feed is never paused",
+    "file": "src/api/http.js",
+    "from": "  if (ms > 0) {",
+    "to": "  if (false) {"
+  },
+  {
+    "name": "r1 M1: the gone pause does not grow",
+    "file": "src/api/http.js",
+    "from": "GONE_PAUSES_MS[Math.min(count - GONE_READS_BEFORE_PAUSE, GONE_PAUSES_MS.length - 1)]",
+    "to": "GONE_PAUSES_MS[0]"
+  },
+  {
+    "name": "r1 M1: a feed back does not reset the gone count",
+    "file": "src/api/http.js",
+    "from": "export function recordHealthy(url) {\n  goneReads.delete(sourceKey(url));",
+    "to": "export function recordHealthy(url) {\n  void url;"
+  },
+  {
+    "name": "r1 M1: a gone pause reads as \"did not answer well\"",
+    "file": "src/api/realtime.js",
+    "from": "if (err instanceof SourcePausedError && GONE_MESSAGES[err.gone])",
+    "to": "if (false)"
+  },
+  {
+    "name": "r1 M1: an open feed refused is a generic error",
+    "file": "src/api/realtime.js",
+    "from": "if (!keyed && (status === 401 || status === 403))",
+    "to": "if (false)"
+  },
+  {
+    "name": "r1 M1: a document served as a feed is a decode error",
+    "file": "src/api/realtime.js",
+    "from": "if (!/json/i.test(accept) && looksLikeDocument(bytes))",
+    "to": "if (false)"
+  },
+  {
+    "name": "r1 M1: redirects followed 20 times",
+    "file": "src/api/http.js",
+    "from": "if (hop >= MAX_REDIRECTS) throw",
+    "to": "if (hop >= 20) throw"
+  },
+  {
+    "name": "r1 M1: request headers sent to another origin",
+    "file": "src/api/http.js",
+    "from": "...(sameOrigin ? headers : { Accept: headers.Accept ?? '*/*' })",
+    "to": "...headers"
+  },
+  {
+    "name": "r1 M1: gone count not saved with its pause",
+    "file": "src/api/http.js",
+    "from": "entries[key].goneReads = goneReads.get(key)?.count ?? GONE_READS_BEFORE_PAUSE;",
+    "to": ""
+  },
+  {
+    "name": "r1 M2: ferry words not read",
+    "file": "src/api/lines.js",
+    "from": "SERVICE_STOPPED.test(words) ? LINE_STATUS.DISRUPTED : classifyAlert(alert)",
+    "to": "classifyAlert(alert)"
+  },
+  {
+    "name": "r1 M3: a twin of a cancelled trip shown",
+    "file": "src/api/realtime.js",
+    "from": "if (stopTime.tripId && cancelled.has(stopTime.tripId)) continue;",
+    "to": ""
+  },
+  {
+    "name": "r1 M3: a DELETED trip shown",
+    "file": "src/api/realtime.js",
+    "from": "  TRIP_SCHEDULE_RELATIONSHIP.DELETED,\n]);",
+    "to": "\n]);"
+  },
+  {
+    "name": "r1 M4: a dead TripUpdates feed shown",
+    "file": "src/api/realtime.js",
+    "from": "if (feed.timestamp && nowSeconds - feed.timestamp > DEAD_FEED_SECONDS)",
+    "to": "if (false)"
+  },
+  {
+    "name": "r1 M4: an untrusted alerts header never fails",
+    "file": "src/api/lines.js",
+    "from": "if (untrustedHeaderReads >= UNTRUSTED_HEADER_READS)",
+    "to": "if (false)"
+  },
+  {
+    "name": "r1 M4: a trusted alerts header does not reset the count",
+    "file": "src/api/lines.js",
+    "from": "  untrustedHeaderReads = 0;\n  // Calgary",
+    "to": "  // Calgary"
+  },
+  {
+    "name": "r1 M4: unknown lines without their cause",
+    "file": "src/api/lines.js",
+    "from": "lines: unknownLines(userMessage[language] ?? userMessage.en)",
+    "to": "lines: unknownLines()"
+  },
+  {
+    "name": "r1 M5: a new set of stops reads the feed again",
+    "file": "src/api/realtime.js",
+    "from": "if (!fresh && feedCache?.apiKey === apiKey && mono",
+    "to": "if (!fresh && feedCache?.apiKey === apiKey && feedCache.decoded.has(stopIds.join(',')) && mono"
+  },
+  {
+    "name": "r1 M6: prototype keys read as routes",
+    "file": "src/api/stops.js",
+    "from": "return Object.hasOwn(table, key) ? table[key] : null;",
+    "to": "return table[key] ?? null;"
+  },
+  {
+    "name": "r1 M7: Alderney route id typo",
+    "file": "src/network.js",
+    "from": "routeIds: ['FerD'],",
+    "to": "routeIds: ['FerX'],"
+  },
+  {
+    "name": "r1 M7: Woodside route id typo",
+    "file": "src/network.js",
+    "from": "routeIds: ['FerW'],",
+    "to": "routeIds: ['FerY'],"
+  },
+  {
+    "name": "r1 M7: alerts stale after 100 min",
+    "file": "src/api/realtime.js",
+    "from": "export const STALE_FEED_SECONDS = 10 * 60;",
+    "to": "export const STALE_FEED_SECONDS = 100 * 60;"
   }
 ]

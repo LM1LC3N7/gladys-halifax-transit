@@ -19,15 +19,25 @@ the notes of the version's GitHub Release.
   real time, without any key or account (GTFS-Realtime TripUpdates of the
   Halifax Regional Municipality, HTTPS).
 - Status of the two harbour ferries (Alderney, Woodside), from the service
-  alerts; an alert naming a stop of a route is a notice, never a disruption; a
-  title giving only a stop number ("Stop Closure @ 8823") gives way to the
-  description, on one line.
+  alerts; an alert naming a ferry and one of its terminals counts like an
+  alert on the whole ferry (disrupted by its effect, or when its text says
+  the crossings are cancelled or suspended); a title giving only a stop
+  number ("Stop Closure @ 8823") gives way to the description, on one line.
+  An alerts feed over 10 minutes old shows the ferries `Unknown` with the
+  cause, and fails from the third read in a row.
 - A trip sent twice (the second time with an empty trip descriptor, the trip
   named in its `trip_properties`) is one departure; its headsign comes from
-  the feed, its route from the headsign when the feed omits it.
-- A feed withdrawn by the municipality (404, 410, a web page in its place)
-  shows as unknown on the devices, never as the last values, and the status
-  line says it is gone.
+  the feed, its route from the headsign when the feed omits it; a trip
+  cancelled (or deleted) in either update is not shown.
+- At the 30 s minimum, the feed is read about every 30 s, never a tick served
+  the previous read; devices created together share one read.
+- A real-time feed not updated for over 30 minutes shows no departure, with a
+  message; a night without any trip stays "no departure".
+- A feed withdrawn by the municipality (404, 410, a web page or an error
+  document in its place, a redirect loop) or refused (401, 403) shows as
+  unknown on the devices, never as the last values, and the status line says
+  so; from the third read in a row it is read again after 5, 10, 30 minutes,
+  then once an hour, until it comes back.
 - The attribution of the Open Government Licence – Halifax on the status
   line, in the docs, the README and the notices; no displayed name carries
   the operator's brand.

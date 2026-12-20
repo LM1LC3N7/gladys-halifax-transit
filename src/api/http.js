@@ -12,8 +12,15 @@
 //     while (a pause per source, growing from 1 minute to 6 hours, never
 //     shorter than its `Retry-After`), so a struggling server never sees a
 //     storm of retries; the pause survives a restart (/data/pauses.json);
+//   - a source that answers "gone" (a feed withdrawn: 404, 410, a web page in
+//     its place, an open feed refused) three reads in a row is left alone
+//     too, 5 minutes then 10, 30 and an hour (`recordGone`), until it serves
+//     a feed again (`recordHealthy`): a feed removed for good is not asked
+//     once a minute forever;
 //   - a body is read up to a bound (`readBody`): a source serving something
-//     huge is cut before it fills the 256 MB container.
+//     huge is cut before it fills the 256 MB container;
+//   - redirects are followed three hops at most: a redirect loop costs four
+//     requests, not twenty-one.
 // -----------------------------------------------------------------------------
 
 import { readFileSync } from 'node:fs';
@@ -44,17 +51,36 @@ export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 /** The biggest error body read: only a few words of it are ever matched. */
 export const MAX_ERROR_BODY_BYTES = 64 * 1024;
 
+/** Reads in a row answering "gone" after which a source is paused. */
+export const GONE_READS_BEFORE_PAUSE = 3;
+/** The pauses of a gone source, growing; the last one is kept (1 hour). */
+export const GONE_PAUSES_MS = [5, 10, 30, 60].map((minutes) => minutes * 60_000);
+
+/** The most redirects followed for one request. */
+export const MAX_REDIRECTS = 3;
+
 /** A request not sent: its source is paused after failures. */
 export class SourcePausedError extends Error {
   /**
    * @param {string} source
    * @param {number} retryInMs
+   * @param {string} [gone] why the source is paused when it answered "gone"
+   *   (`recordGone`): the caller says that, not "did not answer well"
    */
-  constructor(source, retryInMs) {
+  constructor(source, retryInMs, gone) {
     super(`${source} paused after failures, next try in ${Math.ceil(retryInMs / 1000)} s`);
     this.name = 'SourcePausedError';
     this.source = source;
     this.retryInMs = retryInMs;
+    this.gone = gone;
+  }
+}
+
+/** More redirects than MAX_REDIRECTS: a loop, or a feed moved too far. */
+export class TooManyRedirectsError extends Error {
+  constructor() {
+    super(`More than ${MAX_REDIRECTS} redirects: not followed`);
+    this.name = 'TooManyRedirectsError';
   }
 }
 
@@ -84,9 +110,17 @@ export function setHttpClock(next = {}) {
 /**
  * The paused sources, by key (origin + path: the TripUpdates and the alerts of
  * one server pause apart, every Transitous stop shares the Transitous pause).
- * @type {Map<string, { until: number, failures: number }>}
+ * `gone` marks a pause taken by `recordGone` (its reason).
+ * @type {Map<string, { until: number, failures: number, gone?: string }>}
  */
 const pauses = new Map();
+
+/**
+ * The reads in a row of a source that answered "gone", and why (the last
+ * reason), until it serves a feed again.
+ * @type {Map<string, { count: number, reason: string }>}
+ */
+const goneReads = new Map();
 
 /** @param {string} url */
 export function sourceKey(url) {
@@ -140,6 +174,50 @@ function recordSuccess(key) {
 }
 
 /**
+ * The pause after `count` reads in a row answering "gone" (0 under
+ * GONE_READS_BEFORE_PAUSE).
+ * @param {number} count
+ */
+export function gonePauseFor(count) {
+  if (count < GONE_READS_BEFORE_PAUSE) return 0;
+  return GONE_PAUSES_MS[Math.min(count - GONE_READS_BEFORE_PAUSE, GONE_PAUSES_MS.length - 1)];
+}
+
+/**
+ * One more read of a source answering "gone": a 404 or a 410, a web page or
+ * an error document in place of the feed, a redirect loop, an open feed
+ * refused (401, 403). From the third in a row, the source is paused
+ * (`gonePauseFor`), the pause kept in /data with the others.
+ * @param {string} url
+ * @param {string} reason what the caller tells the user, kept with the pause
+ * @returns {number} the pause taken, in ms (0: none yet)
+ */
+export function recordGone(url, reason) {
+  const key = sourceKey(url);
+  const count = (goneReads.get(key)?.count ?? 0) + 1;
+  goneReads.set(key, { count, reason });
+  const ms = gonePauseFor(count);
+  if (ms > 0) {
+    pauses.set(key, {
+      until: clock.monotonic() + ms,
+      failures: pauses.get(key)?.failures ?? 0,
+      gone: reason,
+    });
+    logger.warn(`${key}: gone (${reason}) ${count} reads in a row, paused for ${ms / 60_000} min`);
+    schedulePausesSave();
+  }
+  return ms;
+}
+
+/**
+ * A source served a feed again: its "gone" reads are forgotten.
+ * @param {string} url
+ */
+export function recordHealthy(url) {
+  goneReads.delete(sourceKey(url));
+}
+
+/**
  * The bodies that broke off in a row, per source key: a server that answers
  * its headers then stalls (cut by the timeout) or resets the body counts as
  * not answering, and its pause grows like one, although its headers lifted
@@ -164,6 +242,7 @@ export function pausedFor(url) {
 export function clearPauses() {
   pauses.clear();
   bodyFailures.clear();
+  goneReads.clear();
 }
 
 // --- Pauses in /data ----------------------------------------------------------
@@ -190,7 +269,13 @@ function serializePauses() {
   const entries = {};
   for (const [key, pause] of pauses) {
     const left = pause.until - monoNow;
-    if (left > 0) entries[key] = { until: wallNow + left, failures: pause.failures };
+    if (left <= 0) continue;
+    entries[key] = { until: wallNow + left, failures: pause.failures };
+    // A gone pause keeps its count, so the next one keeps growing.
+    if (pause.gone) {
+      entries[key].gone = pause.gone;
+      entries[key].goneReads = goneReads.get(key)?.count ?? GONE_READS_BEFORE_PAUSE;
+    }
   }
   return `${JSON.stringify({ version: 1, pauses: entries })}\n`;
 }
@@ -236,9 +321,21 @@ export async function loadPauses() {
       const left = Number(entry?.until) - wallNow;
       const failures = Number(entry?.failures);
       if (!Number.isFinite(left) || left <= 0 || left > PAUSE_MAX_MS) continue;
-      if (!Number.isInteger(failures) || failures < 1 || failures > 64) continue;
+      const gone = typeof entry?.gone === 'string' && entry.gone.length <= 32 ? entry.gone : null;
+      const count = Number(entry?.goneReads);
+      const goneCount =
+        gone && Number.isInteger(count) && count >= GONE_READS_BEFORE_PAUSE && count <= 1000
+          ? count
+          : null;
+      if (!Number.isInteger(failures) || failures < (goneCount ? 0 : 1) || failures > 64) continue;
       // A pause taken in this run since the start wins over the saved one.
-      if (!pauses.has(key)) pauses.set(key, { until: monoNow + left, failures });
+      if (pauses.has(key)) continue;
+      if (goneCount) {
+        pauses.set(key, { until: monoNow + left, failures, gone });
+        goneReads.set(key, { count: goneCount, reason: gone });
+      } else {
+        pauses.set(key, { until: monoNow + left, failures });
+      }
     }
   } catch (err) {
     if (err.code !== 'ENOENT' && !stopped) {
@@ -279,6 +376,7 @@ export async function resetPauseStore() {
   loadTimer = null;
   pauses.clear();
   bodyFailures.clear();
+  goneReads.clear();
 }
 
 // --- Requests -----------------------------------------------------------------
@@ -286,7 +384,9 @@ export async function resetPauseStore() {
 /**
  * `fetch` with the integration's timeout and User-Agent, unless the source is
  * paused (`SourcePausedError`, nothing sent). A 429, a 5xx or no answer
- * pauses the source; any other answer lifts its pause.
+ * pauses the source; any other answer lifts its pause. Redirects are followed
+ * MAX_REDIRECTS hops at most (`TooManyRedirectsError` past them); a hop to
+ * another origin carries only the User-Agent and the Accept header.
  *
  * @param {string} url
  * @param {{ headers?: Record<string, string> }} [options]
@@ -295,14 +395,29 @@ export async function resetPauseStore() {
 export async function request(url, { headers = {} } = {}) {
   const key = sourceKey(url);
   const left = pausedFor(url);
-  if (left > 0) throw new SourcePausedError(new URL(url).host, left);
+  if (left > 0) throw new SourcePausedError(new URL(url).host, left, pauses.get(key)?.gone);
+  const origin = new URL(url).origin;
   let response;
+  let target = url;
   try {
-    response = await fetch(url, {
-      headers: { 'User-Agent': USER_AGENT, ...headers },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    for (let hop = 0; ; hop += 1) {
+      const sameOrigin = new URL(target).origin === origin;
+      response = await fetch(target, {
+        headers: {
+          'User-Agent': USER_AGENT,
+          ...(sameOrigin ? headers : { Accept: headers.Accept ?? '*/*' }),
+        },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      const location = response.headers.get('location');
+      if (response.status < 300 || response.status > 399 || !location) break;
+      await response.body?.cancel().catch(() => {});
+      if (hop >= MAX_REDIRECTS) throw new TooManyRedirectsError();
+      target = new URL(location, target).href;
+    }
   } catch (err) {
+    if (err instanceof TooManyRedirectsError) throw err;
     recordFailure(key, null);
     throw err;
   }

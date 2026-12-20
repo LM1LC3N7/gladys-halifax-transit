@@ -139,8 +139,8 @@ function entity(value) {
  * @param {{ timestamp?: number, entities?: object[] }} feed
  * @returns {Uint8Array}
  */
-export function encodeFeed({ timestamp, entities = [] } = {}) {
-  const header = [...stringField(1, '2.0'), ...varintField(3, timestamp)];
+export function encodeFeed({ timestamp, entities = [], version = '2.0' } = {}) {
+  const header = [...stringField(1, version), ...varintField(3, timestamp)];
   return Uint8Array.from([
     ...bytesField(1, header),
     ...entities.flatMap((value) => bytesField(2, entity(value))),

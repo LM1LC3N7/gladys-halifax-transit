@@ -80,7 +80,7 @@ test('the line card is valid, and truncates a long message to the budget', async
 });
 
 test('failures become a card that says what is wrong', async () => {
-  stubFetch(routes({ [TRIP_UPDATES_PATH]: { status: 403, body: '' } }));
+  stubFetch(routes({ [TRIP_UPDATES_PATH]: { status: 503, body: '' } }));
   const refused = await WIDGETS.departures(createFakeGladys(), {
     settings: { stop: 'transit-stop:8331' },
     config,
@@ -88,6 +88,16 @@ test('failures become a card that says what is wrong', async () => {
   assertValid(refused);
   // An open feed: nothing about a key.
   assert.match(refused.components[0].text.en, /could not be read right now/);
+  assert.doesNotMatch(refused.components[0].text.en, /key/i);
+  // An open feed refused: the card says access is restricted, not a key.
+  clearRealtimeCache();
+  stubFetch(routes({ [TRIP_UPDATES_PATH]: { status: 403, body: '' } }));
+  const forbidden = await WIDGETS.departures(createFakeGladys(), {
+    settings: { stop: 'transit-stop:8331' },
+    config,
+  });
+  assert.match(forbidden.components[0].text.en, /refuses the feed \(access restricted/);
+  assert.doesNotMatch(forbidden.components[0].text.en, /key/i);
 
   const unset = await WIDGETS.departures(createFakeGladys(), { settings: {}, config });
   assertValid(unset);

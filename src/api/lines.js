@@ -10,7 +10,10 @@
 // bay), and a line running with one closed entrance is running. Accessibility
 // alerts (elevators, escalators) are left out for the same reason. An
 // operator naming a stop in most alerts (London, Halifax: `stopAlertsAsNotices`) has its
-// stop alerts read as notices of the line, never as disruptions.
+// stop alerts read as notices of the line, never as disruptions — except for
+// a line whose stops are all terminals (`terminalsOnly`, Halifax's ferries):
+// there, a stop out of service is the crossing out of service, and the alert
+// is read like a route alert.
 //
 // The status is read from the alert's effect: no service, reduced service and
 // significant delays are a disruption; a detour, a modified service or any
@@ -18,7 +21,7 @@
 // -----------------------------------------------------------------------------
 
 import { createLogger } from '@gladysassistant/integration-sdk';
-import { readFeed, readJson, STALE_FEED_SECONDS } from './realtime.js';
+import { RealtimeApiError, readFeed, readJson, STALE_FEED_SECONDS } from './realtime.js';
 import {
   ALERT_EFFECT,
   ALERT_SEVERITY,
@@ -94,6 +97,26 @@ export function classifyAlert(alert) {
   return LINE_STATUS.NOTICE;
 }
 
+/**
+ * The words of an alert that stops a ferry, whatever its effect: every live
+ * alert of the feed had OTHER_EFFECT on 2026-12-20, so the effect alone may
+ * never say "no service" (the calgary-transit way).
+ */
+const SERVICE_STOPPED =
+  /\b(cancel(?:l?ed|lations?)|suspended|no (?:ferry )?service|not running)\b/i;
+
+/**
+ * The status an alert describes for a line whose stops are all terminals: its
+ * effect, or its words saying the crossings are cancelled or suspended.
+ * @param {object} alert
+ */
+export function classifyTerminalAlert(alert) {
+  const words = [...(alert?.headerText ?? []), ...(alert?.descriptionText ?? [])]
+    .map((entry) => String(entry?.text ?? '').slice(0, 2_000))
+    .join(' ');
+  return SERVICE_STOPPED.test(words) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);
+}
+
 // The worst status wins when a line has several alerts.
 const SEVERITY = {
   [LINE_STATUS.UNKNOWN]: 0,
@@ -137,6 +160,7 @@ export function parseAlerts(
     LINES.map((line) => [line.id, { ...line, status: LINE_STATUS.NORMAL, messages: [] }]),
   );
   const lineOfRoute = new Map(LINES.flatMap((line) => line.routeIds.map((id) => [id, line.id])));
+  const terminalsOnly = new Set(LINES.filter((line) => line.terminalsOnly).map((line) => line.id));
 
   for (const alert of feed?.alerts ?? []) {
     if (alert.effect === ALERT_EFFECT.ACCESSIBILITY_ISSUE) continue;
@@ -154,11 +178,15 @@ export function parseAlerts(
       : new Set();
     if (affected.size === 0 && noticed.size === 0) continue;
     const routeStatus = classifyAlert(alert);
+    const terminalStatus = classifyTerminalAlert(alert);
     const message =
       pickText(alert.headerText, language) || pickText(alert.descriptionText, language);
     const touched = [
-      ...[...affected].map((id) => [id, routeStatus]),
-      ...[...noticed].map((id) => [id, LINE_STATUS.NOTICE]),
+      ...[...affected].map((id) => [id, terminalsOnly.has(id) ? terminalStatus : routeStatus]),
+      ...[...noticed].map((id) => [
+        id,
+        terminalsOnly.has(id) ? terminalStatus : LINE_STATUS.NOTICE,
+      ]),
     ];
     for (const [id, status] of touched) {
       const line = lines.get(id);
@@ -169,26 +197,83 @@ export function parseAlerts(
     }
   }
 
-  const result = [...lines.values()].map(({ messages, routeIds: _routeIds, ...line }) => ({
-    ...line,
-    // The message shown is the one of the status retained.
-    message: boundMessage(
-      messages
-        .filter((entry) => entry.status === line.status)
-        .map((entry) => entry.text)
-        .join(' · '),
-    ),
-  }));
+  const result = [...lines.values()].map(
+    ({ messages, routeIds: _routeIds, terminalsOnly: _terminalsOnly, ...line }) => ({
+      ...line,
+      // The message shown is the one of the status retained.
+      message: boundMessage(
+        messages
+          .filter((entry) => entry.status === line.status)
+          .map((entry) => entry.text)
+          .join(' · '),
+      ),
+    }),
+  );
   return { timestamp: feed?.timestamp, lines: result };
 }
 
-/** Every line unknown, without a message. */
-export function unknownLines() {
-  return LINES.map(({ routeIds: _routeIds, ...line }) => ({
+/**
+ * Every line unknown, with the cause as its message (none by default).
+ * @param {string} [message]
+ */
+export function unknownLines(message = '') {
+  return LINES.map(({ routeIds: _routeIds, terminalsOnly: _terminalsOnly, ...line }) => ({
     ...line,
     status: LINE_STATUS.UNKNOWN,
-    message: '',
+    message,
   }));
+}
+
+/**
+ * Reads in a row whose alerts header could not be trusted (old, or ahead of
+ * now) after which the read fails: the outage of src/devices/outage.js then
+ * says it in the status line. Before, the lines show "Unknown" with the cause
+ * as their message.
+ */
+export const UNTRUSTED_HEADER_READS = 3;
+let untrustedHeaderReads = 0;
+
+/** Forget the untrusted headers counted (configuration change, tests). */
+export function clearLineStatusMemory() {
+  untrustedHeaderReads = 0;
+}
+
+/**
+ * Why a header is not trusted, in both languages.
+ * @param {'stale' | 'ahead'} cause
+ * @param {number} minutes
+ */
+function headerMessage(cause, minutes) {
+  return cause === 'stale'
+    ? {
+        en: `The ${NETWORK.operator} alerts feed has not been updated for ${minutes} min: ferry status unknown.`,
+        fr: `Le flux des alertes de ${NETWORK.operator} n’est plus mis à jour depuis ${minutes} min : état des ferries inconnu.`,
+      }
+    : {
+        en: `The ${NETWORK.operator} alerts feed is dated ${minutes} min in the future: ferry status unknown.`,
+        fr: `Le flux des alertes de ${NETWORK.operator} est daté de ${minutes} min dans le futur : état des ferries inconnu.`,
+      };
+}
+
+/**
+ * Every line unknown because of the header, or, after
+ * UNTRUSTED_HEADER_READS reads in a row, a failed read.
+ * @param {'stale' | 'ahead'} cause
+ * @param {number} seconds how far from now the header is
+ * @param {number} timestamp
+ * @param {string} language
+ */
+function untrustedHeader(cause, seconds, timestamp, language) {
+  const minutes = Math.round(seconds / 60);
+  const userMessage = headerMessage(cause, minutes);
+  logger.warn(userMessage.en);
+  untrustedHeaderReads += 1;
+  if (untrustedHeaderReads >= UNTRUSTED_HEADER_READS) {
+    throw new RealtimeApiError(`${NETWORK.operator} alerts header ${cause} by ${minutes} min`, {
+      userMessage,
+    });
+  }
+  return { timestamp, lines: unknownLines(userMessage[language] ?? userMessage.en) };
 }
 
 /**
@@ -234,13 +319,13 @@ export async function fetchLineStatus(config, { now = Date.now() } = {}) {
   const nowSeconds = Math.floor(now / 1000);
   // A header dated in the future (beyond the clock tolerance) is as untrustworthy.
   const age = nowSeconds - feed.timestamp;
-  if (!lineAlerts && (age > STALE_FEED_SECONDS || age < -FUTURE_TOLERANCE_SECONDS)) {
-    logger.warn(
-      `The ${NETWORK.operator} alerts feed is dated ${Math.abs(Math.round(age / 60))} ` +
-        `minutes ${age < 0 ? 'in the future' : 'ago'}: the line status is unknown.`,
-    );
-    return { timestamp: feed.timestamp, lines: unknownLines() };
+  if (!lineAlerts && age > STALE_FEED_SECONDS) {
+    return untrustedHeader('stale', age, feed.timestamp, config.language);
   }
+  if (!lineAlerts && age < -FUTURE_TOLERANCE_SECONDS) {
+    return untrustedHeader('ahead', -age, feed.timestamp, config.language);
+  }
+  untrustedHeaderReads = 0;
   // Calgary Transit writes the effect and the title of its alerts in HTML.
   const { tidyAlerts } = NETWORK.realtime;
   const status = parseAlerts(tidyAlerts ? tidyAlerts(feed) : feed, {

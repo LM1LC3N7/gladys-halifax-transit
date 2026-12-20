@@ -17,8 +17,8 @@ University Ave (10A → …)").
 ([licence](https://data-hrm.hub.arcgis.com/pages/open-data-licence)).
 
 **Unofficial**: not affiliated with, nor endorsed by, Halifax Transit or the
-Halifax Regional Municipality. Halifax Transit is a name and mark of the
-Halifax Regional Municipality; no logo of theirs is used, and no displayed name
+Halifax Regional Municipality. Halifax Transit is or may be a name and mark of
+the Halifax Regional Municipality; no logo of theirs is used, and no displayed name
 carries the brand (the licence grants no right to the names, crests, logos or
 official marks of the information provider). "Halifax" in the names is the
 city.
@@ -47,19 +47,27 @@ Requires Gladys **5.3.0** or later.
   station, "10001" Bridge Terminal) stands for all its bays.
 - **Departures**: the GTFS-Realtime TripUpdates
   (`gtfs.halifax.ca/realtime/TripUpdate/TripUpdates.pb`, open, no key, HTTPS),
-  read once a minute for every watched stop at once (never under 30 s). Same
+  read once a minute for every watched stop at once (at the 30 s minimum,
+  about every 30 s, never under 26 s). Same
   stop, trip and route ids as the static GTFS. Some trips come twice, the
   second time with an empty trip descriptor and the trip named only in its
   `trip_properties`: they are one departure, whose route is read from the
   headsign when the feed omits it.
 - **Ferry status**: the GTFS-Realtime service alerts
   (`gtfs.halifax.ca/realtime/Alert/Alerts.pb`) every 2 minutes. A header
-  older than 10 minutes makes every ferry `Unknown`. An alert naming a stop
-  of a route is a notice of that route, never a disruption.
+  older than 10 minutes makes every ferry `Unknown`, with the cause as its
+  message (a failed read from the third in a row). A ferry's stops are its
+  terminals: an alert naming the route and a terminal is read by its effect
+  (no service, reduced service, major delays) or its words ("cancelled",
+  "suspended") like a route alert.
+- **Stopped feed**: a TripUpdates header over 30 minutes old fails the read
+  with a message (no stale board). A night without any trip is "no
+  departure", not an error.
 - **Withdrawn feeds**: the municipality may remove a data set without
-  notice. A 404, a 410 or a web page in place of a feed shows as unknown on
-  the devices after 3 reads (never the last values) and the status line says
-  the feed is gone.
+  notice. A 404, a 410, a web page or an error document in place of a feed
+  (whatever its Content-Type), a redirect loop, or an open feed refused (401, 403) shows as unknown on the devices after 3 reads (never the last values)
+  and the status line says so; the feed is then read again after 5 minutes,
+  10, 30, then every hour, until it comes back.
 - **Directions and stop descriptions**: the headsigns of the feed and
   [Transitous](https://transitous.org/sources/).
 - **Politeness**: a User-Agent naming the integration, one read of each feed

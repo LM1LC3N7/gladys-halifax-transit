@@ -133,8 +133,11 @@ cards.
   keyless, HTTPS, `application/protocol-buffer`, Last-Modified moving by
   15 s steps (04:46:31, 04:46:46, 04:47:01 UTC). Checked 2026-12-20 at 00:30 local time (night): 53
   entities, 1,349 of 1,364 stop time updates on a stop of the table; the 15
-  others on stops closed for construction and absent from the static GTFS
-  (2390, 6875, 8634, 8823…: the alerts name them). Quirks: 11 entities
+  others on stop_ids absent from the static GTFS (2390, 6875, 8634, 8823…,
+  some named by "closed for construction" alerts). Not all: on the review's
+  night (01:07-01:20), 8195 and 8196 were named by such alerts, 2220 (route
+  6C, between 2219 and 2221) by none — nobody can watch it either way, since
+  the stop list does not have it. Quirks: 11 entities
   repeat a trip of the same vehicle with an empty trip descriptor (no
   trip_id, no route_id) and the trip named in `trip_properties` (TripUpdate
   field 6: trip_id = 1, trip_headsign = 5, trip_short_name = 6, checked on
@@ -165,8 +168,16 @@ cards.
   a 429, a 5xx or no answer pauses that source (origin + path) for 1 minute
   doubling to 6 hours, never shorter than `Retry-After` (capped at 6 h);
   pauses run on the monotonic clock and are saved in `/data/pauses.json`
-  dated on the wall clock; bodies are read up to 8 MB (errors 64 KB). A 404
-  does not pause (read again at the next interval, once a minute).
+  dated on the wall clock; bodies are read up to 8 MB (errors 64 KB). A feed
+  "gone" (404, 410, a web page or an error document in its place whatever
+  its Content-Type, a redirect loop past 3 hops, 401/403 of the open feed)
+  pauses its source from the third read in a row: 5, 10, 30, then 60 min,
+  kept in `/data` with its count, lifted when a feed is served again
+  (`recordGone` / `recordHealthy`).
+- **Cadence** (`src/devices/pollSchedule.js`, `feedMaxAgeMs`): a tick within
+  a tenth of the interval, at most 5 s, is due (`readFloorMs`: 30 s -> 27 s);
+  the TripUpdates cache lasts 1 s less (26 s at 30 s), so a tick let through
+  always reads the network (no 60 s gap at the 30 s minimum).
 
 ## Conventions
 

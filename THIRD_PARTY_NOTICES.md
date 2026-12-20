@@ -54,6 +54,6 @@ hub (https://data-hrm.hub.arcgis.com/pages/open-data-downloads#halifax_transit):
 
 ## Trademarks
 
-Halifax Transit is a name and mark of the Halifax Regional Municipality; this
+Halifax Transit is or may be a name and mark of the Halifax Regional Municipality; this
 integration is unofficial, not affiliated with nor endorsed by Halifax Transit
 or the Halifax Regional Municipality.
