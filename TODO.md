@@ -150,3 +150,7 @@
 - Check a ferry alert when one comes, and the ferries in the TripUpdates by
   day.
 - Regenerate `gtfs/` when the next GTFS (after 2027-02-21) adds stops.
+
+## Next patch
+
+Next patch: r2 minors (cancellation keyword on resumption notice, ferry alert without entity, 3 missing tests, host clock ahead, gone-pause override).
