@@ -413,23 +413,25 @@ export const STALE_FEED_MAX_MS = 5 * 60_000;
 /**
  * The feed with one name per trip: a trip sent again under a second trip_id
  * (`NETWORK.realtime.originalTrip`) takes its own back, and replaces what the feed
- * still says under it (the schedule, a cancellation, the bus that broke down).
+ * still says under it (the schedule, a cancellation, the bus that broke down). Two
+ * exceptions: the first bus may still be running, with the stops before those the
+ * second one serves (4702631 at Halifax, 30 minutes late, 2026-12-30), and what the
+ * feed says of it there is kept; a second name that is cancelled replaces nothing.
  * @param {{ stopTimes: object[], runs: object[] }} feed
  */
 function withoutTakenOver(feed) {
-  const original = ({ tripId }) => NETWORK.realtime.originalTrip?.(tripId);
-  const again = new Set(
-    feed.runs
-      .filter(({ cancelled }) => !cancelled)
-      .map(original)
-      .filter(Boolean),
-  );
+  const cancelled = new Set(feed.runs.filter((run) => run.cancelled).map(({ tripId }) => tripId));
+  const original = ({ tripId }) =>
+    cancelled.has(tripId) ? undefined : NETWORK.realtime.originalTrip?.(tripId);
+  const again = new Set(feed.runs.map(original).filter(Boolean));
   if (again.size === 0) return feed;
-  const nameOf = (entry) => (again.has(original(entry)) ? original(entry) : entry.tripId);
+  const callOf = (tripId, { stopId }) => `${tripId}|${stopId}`;
+  const served = new Set(feed.stopTimes.map((entry) => callOf(original(entry), entry)));
+  const stays = (entry) => entry.vehicle && !served.has(callOf(entry.tripId, entry));
   const renamed = (list) =>
     list
-      .filter(({ tripId }) => !again.has(tripId))
-      .map((entry) => ({ ...entry, tripId: nameOf(entry) }));
+      .filter((entry) => !again.has(entry.tripId) || stays(entry))
+      .map((entry) => ({ ...entry, tripId: original(entry) ?? entry.tripId }));
   return { ...feed, stopTimes: renamed(feed.stopTimes), runs: renamed(feed.runs) };
 }
 

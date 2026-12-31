@@ -19,6 +19,7 @@ import {
   parseCsv,
   routeLabel as gtfsRouteLabel,
   zipEntries,
+  buildQuiet,
 } from '../scripts/update-stops.mjs';
 import { NETWORK, stopNameOf, tidyName } from '../src/network.js';
 
@@ -324,8 +325,95 @@ test('the Open Government Licence – Halifax travels with the data and every te
   for (const path of ['README.md', 'docs/en.md', 'docs/fr.md', 'THIRD_PARTY_NOTICES.md']) {
     assert.ok(read(path).includes(url), `${path} lacks the terms URL`);
   }
-  for (const path of ['gtfs/stops.json', 'gtfs/routes.json']) {
+  for (const path of ['gtfs/stops.json', 'gtfs/routes.json', 'gtfs/quiet.json']) {
     assert.equal(JSON.parse(read(path)).terms, url, `${path} lacks the terms field`);
   }
   assert.ok(read('scripts/update-stops.mjs').includes('NETWORK.gtfs.termsUrl'));
+});
+
+test('the periods without any service, out of the calendar of the GTFS', () => {
+  const week = (days) =>
+    Object.fromEntries(
+      ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map(
+        (day, index) => [day, days[index]],
+      ),
+    );
+  const service = (service_id, days, start_date, end_date) => ({
+    service_id,
+    ...week(days),
+    start_date,
+    end_date,
+  });
+  const change = (date, service_id, exception_type) => ({ date, service_id, exception_type });
+  const calendar = [
+    service('week', '1111100', '20261221', '20270115'),
+    service('weekend', '0000011', '20261221', '20270115'),
+    // On the calendar, without any trip: no bus.
+    service('empty', '1111111', '20261201', '20270131'),
+  ];
+  const trips = 'route_id,service_id,trip_id\n1,week,A\n1,weekend,B\n1,eve,C\n';
+  const stopTimes = [
+    '\uFEFFtrip_id,arrival_time,departure_time,stop_id',
+    'A,06:10:00,06:11:00,1',
+    'A,,,2',
+    'A,25:20:00,25:20:00,3',
+    'B, 7:00:00,07:00:30,1',
+    'B,23:00:00,23:00:00,3',
+    'C,05:00:00,05:00:00,1',
+    'C,27:26:00,27:25:00,3',
+    'UNKNOWN,01:00:00,47:00:00,3',
+    '',
+  ].join('\r\n');
+  const build = (exceptions, more = {}) =>
+    buildQuiet({ calendar, exceptions, trips, stopTimes, timeZone: 'America/Toronto', ...more });
+  const quiet = build([
+    change('20261225', 'week', '2'),
+    // The evening before runs late: until 03:26 on January 1.
+    change('20261231', 'week', '2'),
+    change('20261231', 'eve', '1'),
+    change('20270101', 'week', '2'),
+    // Two days in a row, and the day before them runs late too.
+    change('20270108', 'eve', '1'),
+    change('20270109', 'weekend', '2'),
+    change('20270110', 'weekend', '2'),
+  ]);
+  assert.deepEqual(quiet, {
+    // What comes after January 15 is not said: no day of it is quiet.
+    until: '20270131',
+    periods: [
+      { days: ['20261225'], from: '2026-12-25T06:20:00.000Z', to: '2026-12-26T12:00:00.000Z' },
+      { days: ['20270101'], from: '2027-01-01T08:26:00.000Z', to: '2027-01-02T12:00:00.000Z' },
+      {
+        days: ['20270109', '20270110'],
+        from: '2027-01-09T08:26:00.000Z',
+        to: '2027-01-11T11:10:00.000Z',
+      },
+    ],
+  });
+  // A GTFS of calendar_dates.txt only, across the night the clocks go forward (March 14).
+  const dates = ['20270313', '20270315'].map((date) => change(date, 'week', '1'));
+  assert.deepEqual(build(dates, { calendar: [] }), {
+    until: '20270315',
+    periods: [
+      { days: ['20270314'], from: '2027-03-14T06:20:00.000Z', to: '2027-03-15T10:10:00.000Z' },
+    ],
+  });
+  // The times of March 14 count from 12 hours before its noon, 23:00 the day before.
+  const spring = build(
+    ['20270313', '20270314', '20270316'].map((date) => change(date, 'week', '1')),
+    { calendar: [], stopTimes: 'trip_id,arrival_time,departure_time\nA,01:00:00,02:00:00' },
+  );
+  assert.equal(spring.periods[0].from, '2027-03-14T06:00:00.000Z');
+  // Two timetables, a day apart.
+  const apart = [
+    service('week', '1111111', '20270101', '20270103'),
+    service('weekend', '1111111', '20270105', '20270107'),
+  ];
+  assert.deepEqual(build([], { calendar: apart }).periods, [
+    { days: ['20270104'], from: '2027-01-04T06:20:00.000Z', to: '2027-01-05T12:00:00.000Z' },
+  ]);
+  assert.deepEqual(build([], { calendar: [service('week', '1111111', '20270101', '20270107')] }), {
+    until: '20270107',
+    periods: [],
+  });
 });

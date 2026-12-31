@@ -47,6 +47,7 @@ test('decodes the header timestamp and the stop times of the watched stops only'
       startDate: '20261010',
       startTime: undefined,
       lastListed: false,
+      vehicle: false,
       headsign: undefined,
       directionId: 1,
       tripScheduleRelationship: TRIP_SCHEDULE_RELATIONSHIP.SCHEDULED,
@@ -543,4 +544,77 @@ test('a stop listed twice in a row is one stay, two stops in a row are two', () 
       ['2', undefined, 500],
     ],
   );
+});
+
+test('an update sent by a vehicle is told from its copy, by the id of the vehicle', () => {
+  const vehicles = [{ id: '3268', label: '3268' }, { id: '' }, { label: 'spare' }, {}, undefined];
+  const entities = vehicles.map((vehicle) => ({
+    tripUpdate: { trip: { tripId: 'A' }, vehicle, stopTimeUpdates: [{ stopId: '9' }] },
+  }));
+  for (const tripLast of [false, true]) {
+    const feed = encodeFeed({ entities: entities.map((entity) => ({ ...entity, tripLast })) });
+    assert.deepEqual(
+      decodeTripUpdates(feed, ['9']).stopTimes.map(({ vehicle }) => vehicle),
+      [true, false, false, false, false],
+    );
+  }
+});
+
+test('a trip listed from its middle: its first and last stops are those of its sequence', () => {
+  // Barrie, 2026-12-30, route 8B: from Allandale to the end, then from the start.
+  const at = (stopId, stopSequence, seconds, delay) => ({
+    stopId,
+    stopSequence,
+    departure: { time: NOW + seconds, delay },
+  });
+  const read = (stopTimeUpdates, stops) => {
+    const feed = encodeFeed({
+      entities: [{ tripUpdate: { trip: { tripId: 'A' }, endsHere: true, stopTimeUpdates } }],
+    });
+    const { runs, stopTimes } = decodeTripUpdates(feed, stops);
+    return [
+      runs[0].nextScheduled - NOW,
+      stopTimes.map(({ stopSequence, lastListed }) => [stopSequence, lastListed]),
+    ];
+  };
+  const listed = [at('5', 123, 7400), at('7', 312, 9000), at('9', 0, 5160, 60), at('6', 111, 6900)];
+  assert.deepEqual(read(listed, ['5', '6', '7', '9']), [
+    5100,
+    [
+      [123, false],
+      [312, true],
+      [0, false],
+      [111, false],
+    ],
+  ]);
+  // The last stop not watched: none of the others is it.
+  assert.deepEqual(read(listed, ['6', '9'])[1], [
+    [0, false],
+    [111, false],
+  ]);
+  // The first stop without a time: the lowest one that has some.
+  const untimed = [listed[0], listed[1], { stopId: '9', stopSequence: 0 }, listed[3]];
+  assert.equal(read(untimed, [])[0], 6900);
+  assert.equal(read([listed[0], { stopId: '9', stopSequence: 0 }], [])[0], 7400);
+  // A loop: the end of the trip and its start, one after the other, are two calls.
+  const loop = [at('5', 123, 7400), at('9', 312, 9000), at('9', 0, 5100)];
+  assert.deepEqual(read(loop, ['9']), [
+    5100,
+    [
+      [312, true],
+      [0, false],
+    ],
+  ]);
+  // In order, without a sequence: as they come, whatever the times say.
+  const plain = [
+    { stopId: '5', departure: { time: NOW + 300 } },
+    { stopId: '9', departure: { time: NOW + 200 } },
+  ];
+  assert.deepEqual(read(plain, ['5', '9']), [
+    300,
+    [
+      [undefined, false],
+      [undefined, true],
+    ],
+  ]);
 });

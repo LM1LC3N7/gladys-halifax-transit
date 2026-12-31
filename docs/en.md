@@ -75,7 +75,8 @@ from the list, the card says it under the departures.
 - **The timetable, the directions** (with the headsign the feed gives each trip)
   **and the stop descriptions** come from
   Transitous, a free community service. Each of your stops asks it once every
-  half hour (48 requests a day); a stop with a route filter at a busy terminal
+  half hour (48 requests a day), a terminal with several bays, such as Bridge Terminal
+  (10001), twice (96); a stop with a route filter at a busy terminal
   asks up to three times more, to find a rare route. The suggested stops and
   those you search are asked about once a day. A restart of the integration asks
   again.
@@ -169,7 +170,8 @@ terminals counts like an alert on the whole ferry: a disruption when its
 effect is no service, reduced service or major delays, or when its text says
 the crossings are cancelled or suspended ("cancelled", "canceled",
 "cancellations", "suspended", "no service", "not running"); a notice
-otherwise, or when it says the service is back ("service has resumed"). An alert
+otherwise, or when it says the service is back ("service has resumed"). When one text
+speaks of both ferries, each one is read from its own sentences. An alert
 that names neither a route nor a stop counts for the ferry its text names, or for
 both when it only says "ferry". `Unknown`: the alerts feed is more than 10 minutes old (its
 message says so; from the third read in a row, the status line too), or has

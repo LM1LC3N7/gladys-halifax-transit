@@ -15,13 +15,14 @@ test('ticks every 10 ms, an interval of 200 ms: reads 200 ms apart, never closer
   const deadline = performance.now() + 15_000;
   // Bounded: stops at 6 reads or 15 s, whichever comes first.
   while (reads.length < 6 && performance.now() < deadline) {
-    // One reading of the clock for both: a gap of exactly 180 ms is allowed.
-    const now = performance.now();
-    if (dueForRead('stop:8331', 200, now)) reads.push(now);
+    // The schedule reads the clock itself, somewhere between these two readings.
+    const before = performance.now();
+    if (dueForRead('stop:8331', 200)) reads.push({ before, after: performance.now() });
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.equal(reads.length, 6, `only ${reads.length} reads in 15 s`);
-  const gaps = reads.slice(1).map((at, i) => at - reads[i]);
+  // The longest each gap may have been: a gap of exactly 180 ms is allowed.
+  const gaps = reads.slice(1).map(({ after }, i) => after - reads[i].before);
   for (const gap of gaps) {
     // 0.9 of the interval (at most 5 s) is the tolerance of the schedule; late under load is
     // fine, early never.

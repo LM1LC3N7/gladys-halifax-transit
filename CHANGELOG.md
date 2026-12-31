@@ -51,6 +51,11 @@ the notes of the version's GitHub Release.
 - One listed departure in five was the double of another, and took the place of the next
   bus: the feed sends the next trips of a bus on a detour behind the name of that trip,
   and a trip taken over by another bus under a second name.
+- A late bus could show at its scheduled time: the feed sends some trips again without
+  their vehicle, at the schedule.
+- A late bus whose trip another one takes over further on stays listed at the stops it
+  still serves.
+- An alert that says one ferry is back and the other cancelled is read ferry by ferry.
 - Ferries: a notice that the service has resumed no longer reads as a disruption, and an
   alert that names neither a route nor a stop counts for the ferry its text names.
 - `npm run update-stops`: a platform added to a terminal joins it, whatever its code.

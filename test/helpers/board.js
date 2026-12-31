@@ -35,11 +35,19 @@ export const call = (minutes, { stopId = STOP_ID, delay, ...rest } = {}) => ({
   ...rest,
 });
 
-/** A trip of the feed; `endsHere`: its last stop is the last one given. */
-export const trip = (tripId, stopTimeUpdates, { endsHere, properties, ...descriptor } = {}) => ({
+/**
+ * A trip of the feed; `endsHere`: its last stop is the last one given; `vehicle`: the
+ * id of the vehicle that sends it.
+ */
+export const trip = (
+  tripId,
+  stopTimeUpdates,
+  { endsHere, properties, vehicle, ...descriptor } = {},
+) => ({
   tripUpdate: {
     trip: { tripId, routeId: '29', startDate: TODAY, ...descriptor },
     tripProperties: properties,
+    vehicle: vehicle === undefined ? undefined : { id: vehicle },
     stopTimeUpdates,
     endsHere,
   },

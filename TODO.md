@@ -157,9 +157,19 @@
   bus behind the selector of the one on a detour. And "4697607_1" (`originalTrip`): a trip
   taken over by another bus, sent ADDED then DUPLICATED under that name, its own update left
   at the schedule, then cancelled. The second name takes the first one back and replaces its
-  update. Measured on 10 reads of 2026-12-30: 10,793 of the 54,670
+  update, but where the first bus still runs and the second does not (4702631 on
+  2026-12-30: vehicle 3378 for 8 more stops, vehicle 4044 from the next one). A second name
+  cancelled replaces nothing. A trip that would call twice at a stop, once with each bus,
+  would show the second one only: no trip of this GTFS does.
+  Measured on 10 reads of 2026-12-30: 10,793 of the 54,670
   departures listed within the hour were the double of another (same route, same second),
   9 of 53,649 now.
+- **A late bus at its time** (2026-12-31, review r1): the feed also sends a trip once or
+  twice without its vehicle, at the schedule, and the soonest won: 1,102 of 50,373
+  passages of a vehicle within the hour, in 14 reads, were shown too early (up to 8
+  minutes). The update with a `vehicle.id` now wins (`withoutCopies`, src/api/board.js).
+- **Both ferries in one alert**: each is read from the sentences that name it, or that name
+  none (`sentencesFor`, src/api/lines.js). Never seen in the feed.
 - **r2 minors done** (2026-12-31): resumption notice, ferry alert without entity, the three
   tests (Woodside by its terminal, "not running", a cancellation by `affected_trip_id`),
   host clock ahead (docs, "Troubleshooting"), gone pause that no longer shortens a pause
@@ -173,8 +183,8 @@
 
 - A restart loses what the scenes were sent and which bus has gone by: a mark may fire
   again, and a bus gone early may come back as "~" until its scheduled time.
-- A day without any service at all (none at Halifax in this GTFS) would read "unknown", not
-  "no departure": it cannot be told from a timetable not renewed.
+- A day without any service at all reads "no departure" when gtfs/quiet.json has it (none
+  until 2027-02-21, January 1 included), "unknown" after the end of that GTFS.
 - A bus over 30 minutes late when the integration starts has no planned time (the first
   read of the timetable starts 30 minutes back).
 - A loop of less than 20 minutes back at its first stop: its arrival is taken for its
@@ -203,7 +213,7 @@
 
 ## Next
 
-- Mutants: the 358 of `scripts/mutants.json` killed on 2026-12-31; the suite run 20 times
+- Mutants: the 412 of `scripts/mutants.json` killed on 2026-12-31; the suite run 20 times
   under `node:22-alpine` without a failure, `gi ci` green. The first 73 (the family's, London's JSON ones kept
   since the code stays, 18 Halifax ones: alert titles and texts, stop
   names, HTTPS, brand, headsign words, ferry names, trip_properties,

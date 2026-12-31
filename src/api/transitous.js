@@ -20,6 +20,7 @@
 import { createLogger } from '@gladysassistant/integration-sdk';
 import { readBodyJson, request, SourcePausedError } from './http.js';
 import { NETWORK } from '../network.js';
+import { QUIET_LEAD_SECONDS } from './quietDays.js';
 import { routeLabel, stopByCode } from './stops.js';
 
 const logger = createLogger({ name: 'transitous' });
@@ -497,15 +498,31 @@ export async function furtherTimetableOf(
  * renewed answers "nothing" for every stop: an empty stop only means "no
  * departure" when another one has some. The timetables already read tell, else
  * the busiest stop of the network (`NETWORK.timetableLandmark`) is asked.
+ *
+ * On a day without any bus (`quiet`), nothing ahead is what the static GTFS says too:
+ * known while the hours ahead stay within that day. When they reach into the next one,
+ * that one must be known: a departure is looked for as many hours into it as if the
+ * quiet time did not count. Just before, the last buses of the evening tell.
  * @param {number} until POSIX seconds
- * @param {{ mono?: number, now?: number }} [options]
+ * @param {{ mono?: number, now?: number,
+ *   quiet?: import('./quietDays.js').QuietPeriod | null }} [options]
  * @returns {Promise<boolean | null>} null when that stop could not be read: nobody
  *   knows
  */
-export async function timetableCovers(until, { mono = performance.now(), now = Date.now() } = {}) {
+export async function timetableCovers(
+  until,
+  { mono = performance.now(), now = Date.now(), quiet = null } = {},
+) {
   const nowSeconds = Math.floor(now / 1000);
+  let first = nowSeconds;
+  let end = until;
+  if (quiet && nowSeconds < quiet.from) first -= QUIET_LEAD_SECONDS;
+  else if (quiet) {
+    if (until <= quiet.to) return true;
+    end += quiet.to - nowSeconds;
+  }
   const ahead = ({ departures }) =>
-    departures.some(({ scheduled }) => scheduled >= nowSeconds && scheduled < until);
+    departures.some(({ scheduled }) => scheduled >= first && scheduled < end);
   for (const entry of timetables.values()) {
     if (usable(entry, nowSeconds, mono) && ahead(entry)) return true;
   }

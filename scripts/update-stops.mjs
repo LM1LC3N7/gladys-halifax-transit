@@ -1,6 +1,6 @@
 // -----------------------------------------------------------------------------
-// Regenerate gtfs/stops.json and gtfs/routes.json from the operator's static
-// GTFS (`npm run update-stops`).
+// Regenerate gtfs/stops.json, gtfs/routes.json and gtfs/quiet.json from the
+// operator's static GTFS (`npm run update-stops`).
 //
 // Why a table shipped with the image rather than a lookup at run time: the
 // number riders know is the stop CODE written on the sign ("Stop #50040"),
@@ -314,23 +314,141 @@ export function stopsServedOnlyBy(trips, stopTimes, routeIds) {
   return new Set([...inside].filter((stop) => !outside.has(stop)));
 }
 
+const DAY_MS = 24 * 60 * 60_000;
+
+/** "20261231" as the UTC noon of that day, in ms. */
+const noonOf = (date) =>
+  Date.UTC(Number(date.slice(0, 4)), Number(date.slice(4, 6)) - 1, Number(date.slice(6, 8)), 12);
+const dateOf = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
+
+/**
+ * The moment the times of a day of service count from: 12 hours before its noon, as GTFS
+ * says (not midnight, the days the clocks change).
+ * @param {string} date "20261231"
+ * @param {string} timeZone
+ * @returns {number} ms
+ */
+function startOfService(date, timeZone) {
+  const noon = noonOf(date);
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+  }).formatToParts(noon);
+  const { year, month, day, hour, minute } = Object.fromEntries(
+    parts.map(({ type, value }) => [type, Number(value)]),
+  );
+  const offset = Date.UTC(year, month - 1, day, hour, minute) - noon;
+  return noon - offset - DAY_MS / 2;
+}
+
+/**
+ * The periods without any departure on the whole network: from the last time of the day of
+ * service before a day without service (it may be long after midnight) to the first one of
+ * the day after. A day without service at either end of the GTFS is not one: nothing says
+ * what comes before, or next.
+ *
+ * @param {{ calendar: Record<string, string>[], exceptions: Record<string, string>[],
+ *   trips: string, stopTimes: string, timeZone: string }} gtfs the rows of calendar.txt and
+ *   calendar_dates.txt, the texts of trips.txt and stop_times.txt (scanned line by line,
+ *   see `stopsServedOnlyBy`)
+ * @returns {{ until: string, periods: { days: string[], from: string, to: string }[] }}
+ *   `until`: the last day of the GTFS
+ */
+export function buildQuiet({ calendar, exceptions, trips, stopTimes, timeZone }) {
+  const serviceOf = new Map(parseCsv(trips).map((trip) => [trip.trip_id, trip.service_id]));
+  /** The first and last times of each service, in seconds. */
+  const spans = new Map();
+  const [header, ...lines] = stopTimes.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const columns = header.split(',').map((key) => key.trim());
+  const tripColumn = columns.indexOf('trip_id');
+  const timeColumns = ['arrival_time', 'departure_time'].map((key) => columns.indexOf(key));
+  for (const line of lines) {
+    if (!line) continue;
+    const fields = line.split(',');
+    const service = serviceOf.get(fields[tripColumn].trim());
+    for (const column of timeColumns) {
+      // Only the stops between two timed ones come without a time.
+      const [, hours, minutes, seconds] = /^\s*(\d+):(\d\d):(\d\d)\s*$/.exec(fields[column]) ?? [];
+      if (service === undefined || hours === undefined) continue;
+      const at = Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds);
+      const [first, last] = spans.get(service) ?? [at, at];
+      spans.set(service, [Math.min(first, at), Math.max(last, at)]);
+    }
+  }
+
+  const added = exceptions.filter((row) => row.exception_type === '1').map((row) => row.date);
+  const bounds = [...calendar.flatMap((row) => [row.start_date, row.end_date]), ...added].sort();
+  const week = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  const days = [];
+  for (let noon = noonOf(bounds[0]); noon <= noonOf(bounds.at(-1)); noon += DAY_MS) {
+    const date = dateOf(noon);
+    const services = new Set(
+      calendar
+        .filter(
+          (row) =>
+            row[week[new Date(noon).getUTCDay()]] === '1' &&
+            row.start_date <= date &&
+            date <= row.end_date,
+        )
+        .map((row) => row.service_id),
+    );
+    for (const row of exceptions) {
+      if (row.date !== date) continue;
+      if (row.exception_type === '1') services.add(row.service_id);
+      else services.delete(row.service_id);
+    }
+    const times = [...services].flatMap((service) => spans.get(service) ?? []);
+    const start = startOfService(date, timeZone);
+    days.push({
+      date,
+      first: start + Math.min(...times) * 1000,
+      last: start + Math.max(...times) * 1000,
+      served: times.length > 0,
+    });
+  }
+
+  const periods = [];
+  for (const [index, { date, served }] of days.entries()) {
+    if (served) continue;
+    const before = days.slice(0, index).filter((day) => day.served);
+    const after = days.slice(index).filter((day) => day.served);
+    if (before.length === 0 || after.length === 0) continue;
+    if (periods.at(-1)?.days.at(-1) === days[index - 1].date) {
+      periods.at(-1).days.push(date);
+      continue;
+    }
+    periods.push({
+      days: [date],
+      from: new Date(Math.max(...before.map(({ last }) => last))).toISOString(),
+      to: new Date(Math.min(...after.map(({ first }) => first))).toISOString(),
+    });
+  }
+  return { until: bounds.at(-1), periods };
+}
+
 async function main() {
   const { url, stopName } = NETWORK.gtfs;
   console.log(`Downloading ${url}…`);
   const response = await fetch(url, { headers: { 'User-Agent': USER_AGENT } });
   if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
   const entries = zipEntries(Buffer.from(await response.arrayBuffer()));
-  const read = (name) => {
+  const textOf = (name) => {
     const entry = entries.get(name);
     if (!entry) throw new Error(`${name} missing from the archive`);
-    return parseCsv(entry().toString('utf8'));
+    return entry().toString('utf8');
   };
+  const read = (name) => parseCsv(textOf(name));
 
   const generated = new Date().toISOString().slice(0, 10);
   const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes?.length
     ? stopsServedOnlyBy(
-        entries.get('trips.txt')().toString('utf8'),
-        entries.get('stop_times.txt')().toString('utf8'),
+        textOf('trips.txt'),
+        textOf('stop_times.txt'),
         NETWORK.gtfs.scheduleOnlyRoutes,
       )
     : new Set();
@@ -355,6 +473,18 @@ async function main() {
     'gtfs/routes.json',
     `${JSON.stringify({ generated, source: url, terms: NETWORK.gtfs.termsUrl, routes }, null, 1)}\n`,
   );
+  const quiet = buildQuiet({
+    // A GTFS has one of the two at least.
+    calendar: entries.has('calendar.txt') ? read('calendar.txt') : [],
+    exceptions: entries.has('calendar_dates.txt') ? read('calendar_dates.txt') : [],
+    trips: textOf('trips.txt'),
+    stopTimes: textOf('stop_times.txt'),
+    timeZone: read('agency.txt')[0].agency_timezone,
+  });
+  writeFileSync(
+    'gtfs/quiet.json',
+    `${JSON.stringify({ generated, source: url, terms: NETWORK.gtfs.termsUrl, ...quiet }, null, 1)}\n`,
+  );
   const inGtfs = new Set(rows.map((row) => row.stop_id));
   const gone = stops.filter(([, , , , ids]) => !ids.some((id) => inGtfs.has(id)));
   if (gone.length > 0) {
@@ -362,7 +492,8 @@ async function main() {
   }
   console.log(
     `${stops.length} stops (${Object.keys(shared).length} codes shared by several stops, ${stops.filter((stop) => stop[6]).length} timetable only), ` +
-      `${Object.keys(routes).length} routes written to gtfs/`,
+      `${Object.keys(routes).length} routes, ${quiet.periods.length} periods without service ` +
+      `until ${quiet.until} written to gtfs/`,
   );
 }
 

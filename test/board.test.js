@@ -295,6 +295,50 @@ test('a bus the feed follows past the stop has gone by; before it, it is to come
   assert.deepEqual(lines(await boardAt(listed, timetable)), ['A ~2']);
 });
 
+test('a stop left out after the first one listed is not served: a detour', async (t) => {
+  const { skipsStops, listsEveryStop } = NETWORK.realtime;
+  t.after(() => Object.assign(NETWORK.realtime, { skipsStops, listsEveryStop }));
+  // Barrie's settings: the shared code is the same file.
+  Object.assign(NETWORK.realtime, { skipsStops: true, listsEveryStop: true });
+  // Planned here in 9 minutes; the bus lists a stop behind it and the next ones.
+  const detour = [trip('A', [call(-3, { stopId: '999' }), call(12, { stopId: '998' })])];
+  const timetable = [
+    { minutes: 9, tripId: 'A' },
+    { minutes: 40, tripId: 'B' },
+  ];
+  assert.deepEqual(lines(await boardAt(detour, timetable)), ['B ~40']);
+  // Without a time on any stop, nothing is known of it.
+  const untimed = [trip('A', [{ stopId: '999' }])];
+  assert.deepEqual(lines(await boardAt(untimed, timetable)), ['A ~9', 'B ~40']);
+  // A sister that only lists the stops ahead, or some of them.
+  NETWORK.realtime.listsEveryStop = undefined;
+  assert.deepEqual(lines(await boardAt(detour, timetable)), ['A ~9', 'B ~40']);
+});
+
+test('a stop left out in the minute of the first one listed is not served either', async (t) => {
+  const { skipsStops, listsEveryStop } = NETWORK.realtime;
+  t.after(() => Object.assign(NETWORK.realtime, { skipsStops, listsEveryStop }));
+  // Barrie: route 101 leaves the Downtown Hub at 18:27:00 and would be at stop 89 at
+  // 18:27:32, which the timetable gives as 18:27.
+  const from = (minutes) => [
+    trip('A', [call(minutes, { stopId: '999' }), call(12, { stopId: '998' })]),
+  ];
+  const timetable = [
+    { minutes: 9, tripId: 'A' },
+    { minutes: 40, tripId: 'B' },
+  ];
+  const at = async (minutes) => lines(await boardAt(from(minutes), timetable));
+  Object.assign(NETWORK.realtime, { skipsStops: true, listsEveryStop: true });
+  assert.deepEqual(await at(9), ['B ~40']);
+  assert.deepEqual(await at(9 + 59 / 60), ['B ~40']);
+  // Planned in the minute before: nothing is known of it.
+  assert.deepEqual(await at(10), ['A ~9', 'B ~40']);
+  // A sister that lists the stops ahead only: the bus has gone by.
+  Object.assign(NETWORK.realtime, { skipsStops: false, listsEveryStop: undefined });
+  assert.deepEqual(await at(9), ['B ~40']);
+  assert.deepEqual(await at(8), ['A ~9', 'B ~40']);
+});
+
 test('a feed that leaves out stops still ahead hides no bus', async (t) => {
   const { skipsStops } = NETWORK.realtime;
   t.after(() => {
@@ -675,6 +719,86 @@ test('a trip sent twice is one departure, and so is a detour named by its trip',
       [300, `Z|${TODAY}`],
     ],
   );
+});
+
+test('a late bus sent again at its schedule shows at the time of its vehicle', async () => {
+  // Halifax, 2026-12-30: 4699237 by its vehicle, 5 minutes late, and twice more without
+  // one, at the schedule. Edmonton and MiWay do the same, without a delay at times.
+  const timetable = [
+    { minutes: 5, tripId: 'A' },
+    { minutes: 300, tripId: 'Z' },
+  ];
+  const copy = {
+    tripUpdate: {
+      trip: {},
+      tripProperties: { tripId: 'A' },
+      vehicle: { id: '' },
+      stopTimeUpdates: [call(5, { stopSequence: 4 })],
+    },
+  };
+  const sent = (minutes, rest) =>
+    trip('A', [call(minutes, { stopSequence: 4, ...rest })], { vehicle: '3268' });
+  const board = async (...entities) => {
+    forget();
+    return boardAt(entities, timetable);
+  };
+  for (const late of [sent(10, { delay: 5 }), sent(10)]) {
+    for (const entities of [
+      [late, copy, copy],
+      [copy, late, copy],
+      [copy, copy, late],
+    ]) {
+      const { departures } = await board(...entities);
+      assert.deepEqual(lines({ departures }), ['A 10', 'Z ~300']);
+      assert.equal(departures[0].delaySeconds, 300);
+      assert.equal(departures[0].planned, NOW + 300);
+    }
+  }
+  // Early too, and gone by: it does not come back at the schedule.
+  assert.deepEqual(lines(await board(copy, sent(3))), ['A 3', 'Z ~300']);
+  assert.deepEqual(lines(await board(copy, sent(-2))), ['Z ~300']);
+  // The vehicle leaves the stop out.
+  const skips = trip('A', [{ stopId: STOP_ID, stopSequence: 4, scheduleRelationship: SKIPPED }], {
+    vehicle: '3268',
+  });
+  assert.deepEqual(lines(await board(copy, skips)), ['Z ~300']);
+  // It says nothing of the stop: the copy is all there is.
+  assert.deepEqual(
+    lines(await board(copy, sent(0, { departure: undefined, scheduleRelationship: NO_DATA }))),
+    ['A 5', 'Z ~300'],
+  );
+  assert.deepEqual(lines(await board(copy, trip('B', [call(10, { stopSequence: 4 })]))), [
+    'A 5',
+    'B 10',
+    'Z ~300',
+  ]);
+});
+
+test('a vehicle says nothing of the other calls of its trip, nor of the other trips', async () => {
+  const timetable = [{ minutes: 300, tripId: 'Z' }];
+  const vehicle = '3268';
+  const at = async (gone, copy, options = {}) => {
+    forget();
+    const sent = trip('A', [call(...gone)], { vehicle, ...options });
+    return lines(await boardAt([sent, copy], timetable));
+  };
+  const passed = [-5, { stopSequence: 4 }];
+  // The second call of a loop.
+  const later = trip('A', [call(40, { stopSequence: 20 })]);
+  assert.deepEqual(await at(passed, later), ['A 40', 'Z ~300']);
+  // The trip of the next day, already in the feed, without its date.
+  const next = trip('A', [call(750, { stopSequence: 4 })], { startDate: undefined });
+  assert.deepEqual(await at(passed, next), ['Z ~300', 'A 750']);
+  // Another trip, or two nobody names.
+  const other = trip('B', [call(6, { stopSequence: 4 })]);
+  assert.deepEqual(await at([5, { stopSequence: 4 }], other), ['A 5', 'B 6', 'Z ~300']);
+  const nameless = [5, 7].map((minutes) => trip('', [call(minutes, { stopSequence: 4 })]));
+  forget();
+  const board = await boardAt(
+    [trip('', [call(3, { stopSequence: 4 })], { vehicle }), ...nameless],
+    timetable,
+  );
+  assert.equal(board.departures.length, 4);
 });
 
 test('the next trip of a vehicle on a detour is one bus, not two', async () => {

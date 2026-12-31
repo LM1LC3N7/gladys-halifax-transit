@@ -40,7 +40,8 @@ Requires Gladys **5.3.0** or later.
 
 ## How it works
 
-- **The stop table** (`gtfs/stops.json`, `gtfs/routes.json`) is generated
+- **The stop table** (`gtfs/stops.json`, `gtfs/routes.json`, and the days without any
+  service, `gtfs/quiet.json`) is generated
   from the static GTFS (`gtfs.halifax.ca/static/google_transit.zip`) by
   `npm run update-stops` and ships with the image. It answers the stop search
   and the "near my home" suggestions without any request. The stop code on
@@ -59,8 +60,9 @@ Requires Gladys **5.3.0** or later.
 - **The timetable** completes them (`src/api/board.js`), marked "~": one bus is one
   departure, paired by trip_id. It comes from
   [Transitous](https://transitous.org/sources/), one request per watched stop every
-  half hour (48 a day; up to four times that for a rare route filtered at a busy
-  terminal). Not answering, or not covering today: the list is said incomplete, and
+  half hour (48 a day; twice as many for the 11 terminals with several bays, asked again
+  around when the station itself has nothing; up to four times that for a rare route
+  filtered at a busy terminal). Not answering, or not covering today: the list is said incomplete, and
   an empty one unknown, never "no departure". 999 means no departure, neither
   tracked nor scheduled, in the next 999 minutes.
 - **Ferry status**: the GTFS-Realtime service alerts

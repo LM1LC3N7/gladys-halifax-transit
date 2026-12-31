@@ -245,23 +245,28 @@ function readStopTimeEvent(reader) {
 }
 
 /**
- * The stop_id of a StopTimeUpdate, read without decoding anything else: this
- * is the filter every update of the feed goes through, so it must be cheap.
+ * The stop_id and the stop_sequence of a StopTimeUpdate, read without decoding
+ * anything else: this is the filter every update of the feed goes through, so it
+ * must be cheap.
  */
-function peekStopId(reader) {
+function peekStop(reader) {
   const probe = new Reader(reader.buffer, reader.pos, reader.end);
-  let stopId;
+  const stop = {};
   forEachField(probe, (field, wire) => {
+    if (field === 1 && wire === WIRE.VARINT) {
+      stop.stopSequence = probe.readVarint();
+      return true;
+    }
     if (field === 4 && wire === WIRE.LENGTH_DELIMITED) {
-      stopId = probe.readString();
+      stop.stopId = probe.readString();
       return true;
     }
     return false;
   });
-  return stopId;
+  return stop;
 }
 
-/** A whole StopTimeUpdate, for a stop the caller watches. */
+/** A whole StopTimeUpdate. */
 function readStopTimeUpdate(reader) {
   const update = { scheduleRelationship: STOP_SCHEDULE_RELATIONSHIP.SCHEDULED };
   forEachField(reader, (field, wire) => {
@@ -343,12 +348,26 @@ function readTripProperties(reader) {
   return properties;
 }
 
+/** Whether a VehicleDescriptor names a vehicle. */
+function hasVehicleId(reader) {
+  let named = false;
+  forEachField(reader, (field, wire) => {
+    if (field !== 1 || wire !== WIRE.LENGTH_DELIMITED) return false;
+    named = reader.readString() !== '';
+    return true;
+  });
+  return named;
+}
+
 /**
  * One TripUpdate: its trip, and the updates of the watched stops only, those of
  * the last stop it lists marked `lastListed`: the terminus as a rule, but a feed
  * may stop short of it (src/api/board.js decides). `nextScheduled` is the
  * timetable time of the first stop it lists: the next stop, for a feed that drops
- * the stops behind the vehicle. The trip descriptor may come after the stop time
+ * the stops behind the vehicle. First and last by `stop_sequence`: Barrie lists some
+ * trips from their middle, the start at the end. `vehicle`: a vehicle sends the
+ * update, by its id (the copy some feeds send of a trip at its schedule has an empty
+ * descriptor). The trip descriptor may come after the stop time
  * updates on the wire (protobuf does not order fields), so the matching updates
  * are collected first and paired with the trip at the end. A stop listed twice in a
  * row (`stop_sequence` too) is one stay: some feeds (Guelph) give the arrival, then the
@@ -358,12 +377,20 @@ function readTripUpdate(reader, stopIds) {
   let trip;
   let properties = {};
   const updates = [];
+  let vehicle = false;
   let lastStopId;
+  let lastSequence = -Infinity;
   let atLastStop = 0;
+  let pastLastStop = 0;
+  let firstSequence = Infinity;
   let nextScheduled;
   forEachField(reader, (field, wire) => {
     if (field === 1 && wire === WIRE.LENGTH_DELIMITED) {
       trip = readTripDescriptor(reader.readMessage());
+      return true;
+    }
+    if (field === 3 && wire === WIRE.LENGTH_DELIMITED) {
+      vehicle = hasVehicleId(reader.readMessage());
       return true;
     }
     if (field === 6 && wire === WIRE.LENGTH_DELIMITED) {
@@ -372,19 +399,28 @@ function readTripUpdate(reader, stopIds) {
     }
     if (field === 2 && wire === WIRE.LENGTH_DELIMITED) {
       const message = reader.readMessage();
-      const stopId = peekStopId(message);
-      if (stopId !== lastStopId) {
+      const { stopId, stopSequence } = peekStop(message);
+      // Without a sequence, the order of the feed.
+      const isLast = stopSequence === undefined || stopSequence >= lastSequence;
+      if (isLast) {
+        if (stopId !== lastStopId) atLastStop = updates.length;
         lastStopId = stopId;
-        atLastStop = updates.length;
+        lastSequence = stopSequence ?? lastSequence;
       }
-      if (nextScheduled === undefined) nextScheduled = scheduledTimeOf(message);
+      if (nextScheduled === undefined || stopSequence < firstSequence) {
+        const scheduled = scheduledTimeOf(message);
+        if (scheduled !== undefined) {
+          nextScheduled = scheduled;
+          firstSequence = stopSequence ?? firstSequence;
+        }
+      }
       if (stopId !== undefined && stopIds.has(stopId)) {
         const update = readStopTimeUpdate(message);
         const before = updates.at(-1);
         const leaves = update.departure?.time ? update.departure : update.arrival;
         if (
           before?.stopId === update.stopId &&
-          update.stopSequence - before.stopSequence <= 1 &&
+          [0, 1].includes(update.stopSequence - before.stopSequence) &&
           before.scheduleRelationship === update.scheduleRelationship &&
           leaves?.time
         ) {
@@ -394,6 +430,7 @@ function readTripUpdate(reader, stopIds) {
           updates.push(update);
         }
       }
+      if (isLast) pastLastStop = updates.length;
       return true;
     }
     return false;
@@ -401,8 +438,12 @@ function readTripUpdate(reader, stopIds) {
   return {
     trip: trip ?? { scheduleRelationship: TRIP_SCHEDULE_RELATIONSHIP.SCHEDULED },
     properties,
-    updates: updates.map((update, index) => ({ ...update, lastListed: index >= atLastStop })),
+    updates: updates.map((update, index) => ({
+      ...update,
+      lastListed: index >= atLastStop && index < pastLastStop,
+    })),
     nextScheduled,
+    vehicle,
   };
 }
 
@@ -454,6 +495,7 @@ function readEntity(reader, stopIds) {
  *     arrival: { time?: number, delay?: number } | undefined,
  *     departure: { time?: number, delay?: number } | undefined,
  *     startDate: string | undefined, startTime: string | undefined, lastListed: boolean,
+ *     vehicle: boolean,
  *   }[],
  *   runs: { tripId: string, startDate: string | undefined, startTime: string | undefined,
  *     cancelled: boolean, nextScheduled: number | undefined }[],
@@ -519,6 +561,7 @@ export function decodeTripUpdates(buffer, watchedStopIds) {
           startDate,
           startTime,
           lastListed: update.lastListed,
+          vehicle: tripUpdate.vehicle,
           headsign: tripUpdate.properties.headsign || undefined,
           directionId: tripUpdate.trip.directionId,
           tripScheduleRelationship: tripUpdate.trip.scheduleRelationship,

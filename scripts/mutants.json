@@ -98,8 +98,8 @@
   {
     "name": "a ferry stop alert is only a notice (r1 M2)",
     "file": "src/api/lines.js",
-    "from": "terminalsOnly.has(id) ? terminalStatus : LINE_STATUS.NOTICE",
-    "to": "LINE_STATUS.NOTICE"
+    "from": "[id, statusOf(id, LINE_STATUS.NOTICE)]",
+    "to": "[id, LINE_STATUS.NOTICE]"
   },
   {
     "name": "JSON deleted alert kept",
@@ -418,12 +418,6 @@
     "file": "src/api/gtfsRealtime.js",
     "from": "event.time - (event.delay ?? 0)",
     "to": "event.time"
-  },
-  {
-    "name": "only the first stop tried for the next planned time",
-    "file": "src/api/gtfsRealtime.js",
-    "from": "if (nextScheduled === undefined) nextScheduled",
-    "to": "nextScheduled"
   },
   {
     "name": "an answer without a list read as empty",
@@ -1112,14 +1106,14 @@
   {
     "name": "a bus followed past the stop back as scheduled",
     "file": "src/api/board.js",
-    "from": "      scheduled <= nextScheduled &&\n",
-    "to": "      false &&\n"
+    "from": ": scheduled <= nextScheduled;",
+    "to": ": false;"
   },
   {
     "name": "a bus listed without a time hidden",
     "file": "src/api/board.js",
-    "from": "      scheduled <= nextScheduled &&\n      !calls.some((call) => sameTrip(call, run));",
-    "to": "      scheduled <= nextScheduled;"
+    "from": "      return !calls.some((call) => sameTrip(call, run));",
+    "to": "      return true;"
   },
   {
     "name": "the first pass of a loop hides the second",
@@ -1178,7 +1172,7 @@
   {
     "name": "a quiet stop said unknown",
     "file": "src/api/board.js",
-    "from": "ahead.length > 0 || (await timetableCovers(until, clock))",
+    "from": "ahead.length > 0 || (await timetableCovers(until, { ...clock, quiet }))",
     "to": "ahead.length > 0"
   },
   {
@@ -1382,8 +1376,8 @@
   {
     "name": "a departure in two days covers today",
     "file": "src/api/transitous.js",
-    "from": "scheduled >= nowSeconds && scheduled < until);",
-    "to": "scheduled >= nowSeconds);"
+    "from": "scheduled >= first && scheduled < end);",
+    "to": "scheduled >= first);"
   },
   {
     "name": "the landmark asked although another stop answers",
@@ -1406,8 +1400,8 @@
   {
     "name": "the first of two updates of the last stop not marked",
     "file": "src/api/gtfsRealtime.js",
-    "from": "      if (stopId !== lastStopId) {\n",
-    "to": "      {\n"
+    "from": "if (stopId !== lastStopId) atLastStop = updates.length;",
+    "to": "atLastStop = updates.length;"
   },
   {
     "name": "the start time of the trip not read",
@@ -1718,8 +1712,8 @@
   {
     "file": "src/api/board.js",
     "name": "a feed that leaves out stops hides late buses",
-    "from": "      !NETWORK.realtime?.skipsStops &&\n",
-    "to": ""
+    "from": "if (before ? skipsStops : ",
+    "to": "if (before ? false : "
   },
   {
     "file": "src/api/board.js",
@@ -1904,7 +1898,7 @@
   {
     "file": "src/api/gtfsRealtime.js",
     "name": "a loop taken for a bus that waits",
-    "from": "update.stopSequence - before.stopSequence <= 1",
+    "from": "[0, 1].includes(update.stopSequence - before.stopSequence)",
     "to": "true"
   },
   {
@@ -1988,31 +1982,25 @@
   {
     "name": "a trip taken over keeps its schedule",
     "file": "src/api/realtime.js",
-    "from": ".filter(({ tripId }) => !again.has(tripId))",
+    "from": ".filter((entry) => !again.has(entry.tripId) || stays(entry))",
     "to": ""
   },
   {
     "name": "a trip taken over keeps its second name",
     "file": "src/api/realtime.js",
-    "from": "tripId: nameOf(entry)",
+    "from": "tripId: original(entry) ?? entry.tripId",
     "to": "tripId: entry.tripId"
   },
   {
     "name": "a second trip cancelled hides the first",
     "file": "src/api/realtime.js",
-    "from": ".filter(({ cancelled }) => !cancelled)",
-    "to": ""
-  },
-  {
-    "name": "a second name cancelled taken for the first",
-    "file": "src/api/realtime.js",
-    "from": "again.has(original(entry)) ? original(entry) : entry.tripId",
-    "to": "original(entry) ?? entry.tripId"
+    "from": "cancelled.has(tripId) ? undefined : NETWORK",
+    "to": "false ? undefined : NETWORK"
   },
   {
     "name": "ferry words not read",
     "file": "src/api/lines.js",
-    "from": "return saysStopped(alert) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);",
+    "from": "return saysStopped(alert, line) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);",
     "to": "return classifyAlert(alert);"
   },
   {
@@ -2146,5 +2134,341 @@
     "file": "scripts/update-stops.mjs",
     "from": "if (found.length === 0) return old;",
     "to": "if (found.length === 0) return [key, '', 0, 0, ids, query];"
+  },
+  {
+    "name": "the copy at the schedule shown before the vehicle",
+    "file": "src/api/board.js",
+    "from": "one.vehicle || !told.some((other) => sameCall(one, other))",
+    "to": "true"
+  },
+  {
+    "name": "every update taken for the one of a vehicle",
+    "file": "src/api/board.js",
+    "from": "(one) => one.vehicle && one.tripId &&",
+    "to": "(one) => one.tripId &&"
+  },
+  {
+    "name": "a vehicle nobody names hides the others",
+    "file": "src/api/board.js",
+    "from": "one.vehicle && one.tripId && (",
+    "to": "one.vehicle && ("
+  },
+  {
+    "name": "a vehicle without a time hides the copy",
+    "file": "src/api/board.js",
+    "from": " && (eventOf(one)?.time || isSkipped(one)),",
+    "to": ","
+  },
+  {
+    "name": "the copy shown where the vehicle does not stop",
+    "file": "src/api/board.js",
+    "from": "(eventOf(one)?.time || isSkipped(one))",
+    "to": "eventOf(one)?.time"
+  },
+  {
+    "name": "another call of a loop taken for a copy",
+    "file": "src/api/board.js",
+    "from": "  a.stopSequence === b.stopSequence &&\n",
+    "to": ""
+  },
+  {
+    "name": "the trip of the next day taken for a copy",
+    "file": "src/api/board.js",
+    "from": "  sameTrip(a, b) &&\n  !(Math.abs(eventOf(a)?.time - eventOf(b)?.time) >= SAME_DAY_SECONDS);",
+    "to": "  sameTrip(a, b);"
+  },
+  {
+    "name": "another trip taken for a copy",
+    "file": "src/api/board.js",
+    "from": "  sameTrip(a, b) &&\n  !(",
+    "to": "  !("
+  },
+  {
+    "name": "a stop left out in the minute of the first one listed shown",
+    "file": "src/api/board.js",
+    "from": "? scheduled < nextScheduled - (nextScheduled % SAME_MINUTE_SECONDS)",
+    "to": "? scheduled <= nextScheduled"
+  },
+  {
+    "name": "the minute of the first stop listed not rounded",
+    "file": "src/api/board.js",
+    "from": "nextScheduled - (nextScheduled % SAME_MINUTE_SECONDS)",
+    "to": "nextScheduled"
+  },
+  {
+    "name": "the minute of the sisters rounded too",
+    "file": "src/api/board.js",
+    "from": "const before = listsEveryStop\n",
+    "to": "const before = true\n"
+  },
+  {
+    "name": "the runs of the feed not looked at on a quiet day",
+    "file": "src/api/board.js",
+    "from": "quietPeriodAt(nowSeconds, feed.runs)",
+    "to": "quietPeriodAt(nowSeconds)"
+  },
+  {
+    "name": "the quiet days not looked at",
+    "file": "src/api/board.js",
+    "from": "{ ...clock, quiet }",
+    "to": "{ ...clock }"
+  },
+  {
+    "name": "a vehicle without an id is one",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "named = reader.readString() !== '';",
+    "to": "reader.readString();\n    named = true;"
+  },
+  {
+    "name": "any field of the vehicle is its id",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (field !== 1 || wire !== WIRE.LENGTH_DELIMITED) return false;\n    named",
+    "to": "if (wire !== WIRE.LENGTH_DELIMITED) return false;\n    named"
+  },
+  {
+    "name": "the vehicle not told",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "vehicle: tripUpdate.vehicle",
+    "to": "vehicle: false"
+  },
+  {
+    "name": "the last stop of the feed, not of the trip",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "stopSequence === undefined || stopSequence >= lastSequence",
+    "to": "true"
+  },
+  {
+    "name": "a stop without a sequence is never the last",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "stopSequence === undefined || stopSequence >= lastSequence",
+    "to": "stopSequence >= lastSequence"
+  },
+  {
+    "name": "the stops after the last one marked too",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "index >= atLastStop && index < pastLastStop",
+    "to": "index >= atLastStop"
+  },
+  {
+    "name": "the first stop of the feed, not of the trip",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "nextScheduled === undefined || stopSequence < firstSequence",
+    "to": "nextScheduled === undefined"
+  },
+  {
+    "name": "the last stop with a time taken for the first",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "nextScheduled === undefined || stopSequence < firstSequence",
+    "to": "true"
+  },
+  {
+    "name": "a stop without a time clears the first one",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "if (scheduled !== undefined) {\n          nextScheduled",
+    "to": "{\n          nextScheduled"
+  },
+  {
+    "name": "the lowest sequence not kept",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "firstSequence = stopSequence ?? firstSequence;",
+    "to": ""
+  },
+  {
+    "name": "the end and the start of a loop are one stay",
+    "file": "src/api/gtfsRealtime.js",
+    "from": "[0, 1].includes(update.stopSequence - before.stopSequence)",
+    "to": "update.stopSequence - before.stopSequence <= 1"
+  },
+  {
+    "name": "the quiet day not known without the timetable",
+    "file": "src/api/transitous.js",
+    "from": "    if (until <= quiet.to) return true;\n",
+    "to": ""
+  },
+  {
+    "name": "a quiet day covers the next one",
+    "file": "src/api/transitous.js",
+    "from": "if (until <= quiet.to) return true;",
+    "to": "return true;"
+  },
+  {
+    "name": "the next day not looked further than the hours ahead",
+    "file": "src/api/transitous.js",
+    "from": "    end += quiet.to - nowSeconds;\n",
+    "to": ""
+  },
+  {
+    "name": "the last buses of the evening not looked at",
+    "file": "src/api/transitous.js",
+    "from": "if (quiet && nowSeconds < quiet.from) first -= QUIET_LEAD_SECONDS;\n  else if (quiet) {",
+    "to": "if (quiet && nowSeconds >= quiet.from) {"
+  },
+  {
+    "name": "the hour before a quiet day is quiet",
+    "file": "src/api/transitous.js",
+    "from": "if (quiet && nowSeconds < quiet.from) first -= QUIET_LEAD_SECONDS;\n  else if (quiet) {",
+    "to": "if (quiet) {"
+  },
+  {
+    "name": "a quiet period never ends",
+    "file": "src/api/quietDays.js",
+    "from": " && nowSeconds < to,",
+    "to": ","
+  },
+  {
+    "name": "a quiet period without its last evening",
+    "file": "src/api/quietDays.js",
+    "from": "nowSeconds >= from - QUIET_LEAD_SECONDS",
+    "to": "nowSeconds >= from"
+  },
+  {
+    "name": "a run on a quiet day not believed",
+    "file": "src/api/quietDays.js",
+    "from": "return running ? null : period;",
+    "to": "return period;"
+  },
+  {
+    "name": "a cancelled run is running",
+    "file": "src/api/quietDays.js",
+    "from": "!cancelled && nextScheduled > period.from",
+    "to": "nextScheduled > period.from"
+  },
+  {
+    "name": "the late bus of the evening before is a run of the quiet day",
+    "file": "src/api/quietDays.js",
+    "from": "nextScheduled > period.from && ",
+    "to": ""
+  },
+  {
+    "name": "a run of the next day is one of the quiet day",
+    "file": "src/api/quietDays.js",
+    "from": " && nextScheduled < period.to",
+    "to": ""
+  },
+  {
+    "name": "the quiet days: a removed service runs",
+    "file": "scripts/update-stops.mjs",
+    "from": "else services.delete(row.service_id);",
+    "to": ""
+  },
+  {
+    "name": "the quiet days: an added service does not run",
+    "file": "scripts/update-stops.mjs",
+    "from": "if (row.exception_type === '1') services.add(row.service_id);",
+    "to": "if (row.exception_type === '1') continue;"
+  },
+  {
+    "name": "the quiet days: the calendar without its bounds",
+    "file": "scripts/update-stops.mjs",
+    "from": "            row.start_date <= date &&\n            date <= row.end_date,",
+    "to": "            row.start_date <= date,"
+  },
+  {
+    "name": "the quiet days: the week a day off",
+    "file": "scripts/update-stops.mjs",
+    "from": "new Date(noon).getUTCDay()",
+    "to": "(new Date(noon).getUTCDay() + 1) % 7"
+  },
+  {
+    "name": "the quiet days: a day at the end of the GTFS is quiet",
+    "file": "scripts/update-stops.mjs",
+    "from": "if (before.length === 0 || after.length === 0) continue;",
+    "to": "if (before.length === 0) continue;"
+  },
+  {
+    "name": "the quiet days: only the day before counts, not its late buses",
+    "file": "scripts/update-stops.mjs",
+    "from": "new Date(Math.max(...before.map(({ last }) => last)))",
+    "to": "new Date(Math.min(...before.map(({ last }) => last)))"
+  },
+  {
+    "name": "the quiet days: the last bus of the day after",
+    "file": "scripts/update-stops.mjs",
+    "from": "new Date(Math.min(...after.map(({ first }) => first)))",
+    "to": "new Date(Math.max(...after.map(({ first }) => first)))"
+  },
+  {
+    "name": "the quiet days: two in a row are two",
+    "file": "scripts/update-stops.mjs",
+    "from": "periods.at(-1)?.days.at(-1) === days[index - 1].date",
+    "to": "false"
+  },
+  {
+    "name": "the quiet days: the time zone ignored",
+    "file": "scripts/update-stops.mjs",
+    "from": "return noon - offset - DAY_MS / 2;",
+    "to": "return noon - DAY_MS / 2;"
+  },
+  {
+    "name": "the quiet days: the arrivals ignored",
+    "file": "scripts/update-stops.mjs",
+    "from": "['arrival_time', 'departure_time'].map",
+    "to": "['departure_time'].map"
+  },
+  {
+    "name": "the quiet days: the departures ignored",
+    "file": "scripts/update-stops.mjs",
+    "from": "['arrival_time', 'departure_time'].map",
+    "to": "['arrival_time'].map"
+  },
+  {
+    "name": "the first bus of a trip taken over hidden",
+    "file": "src/api/realtime.js",
+    "from": " || stays(entry))",
+    "to": ")"
+  },
+  {
+    "name": "the schedule of a trip taken over kept where the second bus is not",
+    "file": "src/api/realtime.js",
+    "from": "entry.vehicle && !served.has",
+    "to": "!served.has"
+  },
+  {
+    "name": "the first bus shown where the second one is",
+    "file": "src/api/realtime.js",
+    "from": "entry.vehicle && !served.has(callOf(entry.tripId, entry))",
+    "to": "entry.vehicle"
+  },
+  {
+    "name": "a ferry read by the words of the other",
+    "file": "src/api/lines.js",
+    "from": "return parts.filter((part) => names(part) || !namesAnother(part));",
+    "to": "return parts;"
+  },
+  {
+    "name": "the words about both ferries left out",
+    "file": "src/api/lines.js",
+    "from": "names(part) || !namesAnother(part)",
+    "to": "names(part)"
+  },
+  {
+    "name": "an alert whose words name the other ferry says nothing",
+    "file": "src/api/lines.js",
+    "from": "  if (!parts.some(names)) return parts;\n",
+    "to": ""
+  },
+  {
+    "name": "a sentence about both ferries read whole",
+    "file": "src/api/lines.js",
+    "from": "        ? part.split(/,|\\b(?:and|but|while|whereas|although)\\b/i)\n        : [part],",
+    "to": "        ? [part]\n        : [part],"
+  },
+  {
+    "name": "every sentence about both ferries cut",
+    "file": "src/api/lines.js",
+    "from": " && SERVICE_BACK.test(part) && SERVICE_STOPPED.test(part)\n",
+    "to": "\n"
+  },
+  {
+    "name": "the poll schedule does not read the clock",
+    "file": "src/devices/pollSchedule.js",
+    "from": "export function dueForRead(key, intervalMs, now = performance.now())",
+    "to": "export function dueForRead(key, intervalMs, now = 0)"
+  },
+  {
+    "name": "the quiet days: a service runs before its first day",
+    "file": "scripts/update-stops.mjs",
+    "from": "            row.start_date <= date &&\n            date <= row.end_date,",
+    "to": "            date <= row.end_date,"
   }
 ]

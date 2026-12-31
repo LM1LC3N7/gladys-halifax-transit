@@ -95,10 +95,16 @@ function tripUpdate(update, { tripLast = false } = {}) {
   const all = listed.length > 0 && !update.endsHere ? [...listed, TERMINUS] : listed;
   const stops = all.flatMap((stu) => bytesField(2, stopTimeUpdate(stu)));
   const properties = tripProperties(update.tripProperties);
+  // VehicleDescriptor: id = 1, label = 2.
+  const vehicle = update.vehicle
+    ? bytesField(3, [...stringField(1, update.vehicle.id), ...stringField(2, update.vehicle.label)])
+    : [];
   // `tripLast` puts the trip descriptor (and its properties) after the stop
   // time updates: protobuf does not order fields, and the decoder must not
   // assume it does.
-  return tripLast ? [...stops, ...properties, ...trip] : [...trip, ...stops, ...properties];
+  return tripLast
+    ? [...stops, ...properties, ...vehicle, ...trip]
+    : [...trip, ...vehicle, ...stops, ...properties];
 }
 
 function translatedString(texts) {

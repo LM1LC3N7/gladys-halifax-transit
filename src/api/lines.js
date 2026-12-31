@@ -119,24 +119,50 @@ const wordsOf = (alert) =>
     String(entry?.text ?? '').slice(0, 2_000),
   );
 
+/** Whether a sentence says the service is back. */
+const saysBack = (part) => SERVICE_BACK.test(part) && !NOT_YET.test(part);
+
 /**
- * Whether the words of an alert say the service is stopped now. A notice of the
- * service back names what was cancelled: it stops nothing.
+ * The sentences of an alert about a line: all of them, less those that only name
+ * another line when some name this one ("Alderney has resumed. Woodside is
+ * cancelled."). One that says both is read clause by clause.
  * @param {object} alert
+ * @param {{ id: string, words?: RegExp }} line
  */
-function saysStopped(alert) {
-  const words = wordsOf(alert).join(' . ');
-  if (!SERVICE_STOPPED.test(words)) return false;
-  return !words.split(/[.!?;\n]+/).some((part) => SERVICE_BACK.test(part) && !NOT_YET.test(part));
+function sentencesFor(alert, line) {
+  const others = LINES.filter(({ id, words }) => words && id !== line.id);
+  const names = (part) => line.words?.test(part) === true;
+  const namesAnother = (part) => others.some(({ words }) => words.test(part));
+  const parts = wordsOf(alert)
+    .flatMap((text) => text.split(/[.!?;\n]+/))
+    .flatMap((part) =>
+      names(part) && namesAnother(part) && SERVICE_BACK.test(part) && SERVICE_STOPPED.test(part)
+        ? part.split(/,|\b(?:and|but|while|whereas|although)\b/i)
+        : [part],
+    );
+  if (!parts.some(names)) return parts;
+  return parts.filter((part) => names(part) || !namesAnother(part));
+}
+
+/**
+ * Whether the words of an alert say the service of a line is stopped now. A notice of
+ * the service back names what was cancelled: it stops nothing.
+ * @param {object} alert
+ * @param {{ id: string, words?: RegExp }} line
+ */
+function saysStopped(alert, line) {
+  const parts = sentencesFor(alert, line);
+  return parts.some((part) => SERVICE_STOPPED.test(part)) && !parts.some(saysBack);
 }
 
 /**
  * The status an alert describes for a line whose stops are all terminals: its
  * effect, or its words saying the crossings are cancelled or suspended.
  * @param {object} alert
+ * @param {{ id: string, words?: RegExp }} line
  */
-export function classifyTerminalAlert(alert) {
-  return saysStopped(alert) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);
+export function classifyTerminalAlert(alert, line) {
+  return saysStopped(alert, line) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);
 }
 
 /**
@@ -221,15 +247,13 @@ export function parseAlerts(
       : new Set();
     if (affected.size === 0 && noticed.size === 0) continue;
     const routeStatus = classifyAlert(alert);
-    const terminalStatus = classifyTerminalAlert(alert);
     const message =
       pickText(alert.headerText, language) || pickText(alert.descriptionText, language);
+    const statusOf = (id, status) =>
+      terminalsOnly.has(id) ? classifyTerminalAlert(alert, lines.get(id)) : status;
     const touched = [
-      ...[...affected].map((id) => [id, terminalsOnly.has(id) ? terminalStatus : routeStatus]),
-      ...[...noticed].map((id) => [
-        id,
-        terminalsOnly.has(id) ? terminalStatus : LINE_STATUS.NOTICE,
-      ]),
+      ...[...affected].map((id) => [id, statusOf(id, routeStatus)]),
+      ...[...noticed].map((id) => [id, statusOf(id, LINE_STATUS.NOTICE)]),
     ];
     for (const [id, status] of touched) {
       const line = lines.get(id);

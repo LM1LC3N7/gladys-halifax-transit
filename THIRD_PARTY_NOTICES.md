@@ -31,7 +31,7 @@ Contains information licenced under the Open Government Licence—Halifax.
 https://data-hrm.hub.arcgis.com/pages/open-data-licence
 
 This product includes data derived from the static GTFS of Halifax Transit
-(gtfs/stops.json, gtfs/routes.json), published by the Halifax Regional
+(gtfs/stops.json, gtfs/routes.json, gtfs/quiet.json), published by the Halifax Regional
 Municipality ("Transit Static Scheduling Data") under the Open Government
 Licence—Halifax, version 1.0.
 

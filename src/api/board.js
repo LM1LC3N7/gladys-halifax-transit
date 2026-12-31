@@ -29,6 +29,7 @@ import {
   TRIP_SCHEDULE_RELATIONSHIP,
 } from './gtfsRealtime.js';
 import { NETWORK } from '../network.js';
+import { quietPeriodAt } from './quietDays.js';
 import { fetchFeed, RealtimeApiError } from './realtime.js';
 import { normalizeRoute, routeLabel, stopByCode } from './stops.js';
 import { furtherTimetableOf, tidyHeadsign, timetableCovers, timetableOf } from './transitous.js';
@@ -176,10 +177,41 @@ const contradict = (a, b) => a !== undefined && b !== undefined && a !== b;
 /** Whether two trips of the feed are one run. */
 const sameTrip = (a, b) => a.tripId === b.tripId && !contradict(a.startDate, b.startDate);
 
+/** When a stop update says the vehicle leaves: its departure, else its arrival. */
+const eventOf = ({ departure, arrival }) => (departure?.time ? departure : arrival);
+
+/** Whether a stop update is one of a stop the trip leaves out. */
+const isSkipped = ({ scheduleRelationship }) =>
+  scheduleRelationship === STOP_SCHEDULE_RELATIONSHIP.SKIPPED;
+
+/**
+ * Whether two stop updates are the same call of the same run: the trip, the stop and
+ * its `stop_sequence`, on the same day (the feed may already have the trip of tomorrow,
+ * without its date).
+ */
+const sameCall = (a, b) =>
+  a.stopId === b.stopId &&
+  a.stopSequence === b.stopSequence &&
+  sameTrip(a, b) &&
+  !(Math.abs(eventOf(a)?.time - eventOf(b)?.time) >= SAME_DAY_SECONDS);
+
+/**
+ * The stop updates without the copies of what a vehicle says. Some feeds (Halifax,
+ * Edmonton, MiWay) send a trip once by its vehicle, late as it is, and once or twice
+ * more at its schedule, without a vehicle: the soonest of them is not the bus.
+ * @param {object[]} stopTimes those of one stop
+ */
+function withoutCopies(stopTimes) {
+  const told = stopTimes.filter(
+    (one) => one.vehicle && one.tripId && (eventOf(one)?.time || isSkipped(one)),
+  );
+  return stopTimes.filter((one) => one.vehicle || !told.some((other) => sameCall(one, other)));
+}
+
 /** The calls of the feed at a stop, in the order of the feed. */
 function callsAt(feed, stop) {
   const ids = new Set(stopByCode(stop.id)?.ids ?? []);
-  const here = feed.stopTimes.filter(({ stopId }) => ids.has(stopId));
+  const here = withoutCopies(feed.stopTimes.filter(({ stopId }) => ids.has(stopId)));
   // A trip on a detour may come twice, as itself, and as the trip modified,
   // without a route.
   // A network may find the route of a trip sent without it (`NETWORK.realtime.routeId`).
@@ -191,13 +223,13 @@ function callsAt(feed, stop) {
     if (label) named.set(stopTime.tripId, label);
   }
   return here.map((stopTime) => {
-    const event = stopTime.departure?.time ? stopTime.departure : stopTime.arrival;
+    const event = eventOf(stopTime);
     return {
       ...stopTime,
       route: labelOf(stopTime) ?? named.get(stopTime.tripId) ?? '',
       time: event?.time || undefined,
       delay: event?.delay,
-      skipped: stopTime.scheduleRelationship === STOP_SCHEDULE_RELATIONSHIP.SKIPPED,
+      skipped: isSkipped(stopTime),
       // A trip cancelled in one update is cancelled in its twin too (some feeds
       // send a trip twice, the cancellation on one of them only).
       cancelled:
@@ -481,10 +513,18 @@ export function boardOf(feed, timetable, stop, nowSeconds) {
     if (entry.cancelled || !entry.boarding || given.has(entry) || followed.has(run)) continue;
     // Listed no more, the stop is behind the vehicle, unless the feed leaves out
     // stops still ahead (`NETWORK.realtime.skipsStops`).
-    const passed = (run, nextScheduled) =>
-      !NETWORK.realtime?.skipsStops &&
-      scheduled <= nextScheduled &&
-      !calls.some((call) => sameTrip(call, run));
+    // With a feed that keeps the stops behind the vehicle too
+    // (`NETWORK.realtime.listsEveryStop`), a stop left out after the first one
+    // listed is not served (a detour). The timetable has whole minutes, the feed the
+    // second: a stop left out in the minute of the first one listed comes after it.
+    const passed = (run, nextScheduled) => {
+      const { skipsStops, listsEveryStop } = NETWORK.realtime ?? {};
+      const before = listsEveryStop
+        ? scheduled < nextScheduled - (nextScheduled % SAME_MINUTE_SECONDS)
+        : scheduled <= nextScheduled;
+      if (before ? skipsStops : !(listsEveryStop && nextScheduled)) return false;
+      return !calls.some((call) => sameTrip(call, run));
+    };
     const gone = feed.runs.some(
       ({ cancelled, nextScheduled, ...known }) =>
         sameRun(known, entry, nowSeconds) && (cancelled || passed(known, nextScheduled)),
@@ -578,7 +618,8 @@ export async function fetchBoard(
   let missing = null;
   if (timetable.error || (cutShort && few)) missing = TIMETABLE_MISSING;
   else {
-    const covered = ahead.length > 0 || (await timetableCovers(until, clock));
+    const quiet = quietPeriodAt(nowSeconds, feed.runs);
+    const covered = ahead.length > 0 || (await timetableCovers(until, { ...clock, quiet }));
     // Not known (null): the stop that tells could not be read.
     if (covered === null) missing = TIMETABLE_MISSING;
     else if (!covered) missing = TIMETABLE_OUTDATED;

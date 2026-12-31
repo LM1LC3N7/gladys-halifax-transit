@@ -23,7 +23,7 @@ import {
   feedMaxAgeMs,
 } from '../src/api/realtime.js';
 import { clearPollSchedule, dueForRead, readFloorMs } from '../src/devices/pollSchedule.js';
-import { fetchBoard } from '../src/api/board.js';
+import { clearBoardMemory, fetchBoard } from '../src/api/board.js';
 import { clearTransitousCache } from '../src/api/transitous.js';
 import { GtfsRealtimeDecodeError } from '../src/api/gtfsRealtime.js';
 import { routeLabel } from '../src/api/stops.js';
@@ -717,6 +717,99 @@ test('a trip taken over by another bus is one departure, at the time of that bus
   ]);
   assert.equal(NETWORK.realtime.originalTrip(undefined), undefined);
   assert.equal(NETWORK.realtime.originalTrip('a_1'), undefined);
+});
+
+test('the first bus of a trip taken over further on is still shown', async () => {
+  // 4702631, 2026-12-30: vehicle 3378, 30 minutes late, still serves its next stops and
+  // leaves out those from 7283 on, that vehicle 4044 serves as 4702631_1.
+  const update = (tripId, id, scheduleRelationship, stopTimeUpdates) => ({
+    tripUpdate: {
+      trip: { tripId, routeId: '9B', startDate: '20261011', scheduleRelationship },
+      vehicle: id && { id },
+      stopTimeUpdates,
+    },
+  });
+  const at = (stopId, stopSequence, minutes) => ({
+    stopId,
+    stopSequence,
+    departure: { time: NOW + minutes * 60 },
+  });
+  const skipped = (stopId, stopSequence) => ({ stopId, stopSequence, scheduleRelationship: 1 });
+  const first = (id) =>
+    update('4702631', id, 0, [at('8331', 16, 6), skipped('6108', 20), skipped('6107', 21)]);
+  const second = [1, 6].map((how) =>
+    update('4702631_1', '4044', how, [at('6107', 2, 1), at('6087', 3, 4)]),
+  );
+  const board = async (stop, entities, minutes = -24) => {
+    clearRealtimeCache();
+    clearTransitousCache();
+    clearBoardMemory();
+    restoreFetch();
+    stubFetch({
+      [FEED]: encodeFeed({ timestamp: NOW, entities }),
+      '/v5/stoptimes': stopTimesPayload(NOW_MS, [
+        { minutes, stopId: stop, routeId: '9B', shortName: '9B', tripId: '4702631' },
+        { minutes: 65, stopId: stop, routeId: '9B', shortName: '9B', tripId: '4702632' },
+      ]),
+    });
+    const { departures } = await fetchBoard(
+      config,
+      { id: stop, routes: [] },
+      { now: NOW_MS, mono: 0 },
+    );
+    return departures.map((d) => `${d.tripId} ${d.realtime ? '' : '~'}${d.minutes}`);
+  };
+  for (const entities of [
+    [first('3378'), ...second],
+    [...second, first('3378')],
+  ]) {
+    assert.deepEqual(await board('8331', entities), ['4702631 6', '4702632 ~65']);
+    // Where the second bus is, it is the one.
+    assert.deepEqual(await board('6107', entities), ['4702631 1', '4702632 ~65']);
+    assert.deepEqual(await board('6087', entities), ['4702631 4', '4702632 ~65']);
+    // Left out by the first bus, not served by the second.
+    assert.deepEqual(await board('6108', entities, 3), ['4702632 ~65']);
+  }
+  // Without a vehicle, the first name is the schedule of nobody.
+  assert.deepEqual(await board('8331', [first(undefined), ...second]), ['4702632 ~65']);
+  // A first bus that says it comes sooner where the second one is.
+  const both = update('4702631', '3378', 0, [at('6087', 22, 2)]);
+  assert.deepEqual(await board('6087', [both, ...second]), ['4702631 4', '4702632 ~65']);
+});
+
+test('a second name cancelled does not hide the bus that runs under a third', async () => {
+  const update = (tripId, scheduleRelationship, minutes) => ({
+    tripUpdate: {
+      trip: { tripId, routeId: '29', scheduleRelationship },
+      stopTimeUpdates: minutes ? [{ stopId: '8331', departure: { time: NOW + minutes * 60 } }] : [],
+    },
+  });
+  const gone = [update('4697607_1', 3), update('4697607', 0, 5)];
+  const runs = update('4697607_2', 1, 8);
+  for (const entities of [
+    [...gone, runs],
+    [runs, ...gone],
+    [update('4697607_1', 3, 6), runs],
+  ]) {
+    clearRealtimeCache();
+    clearTransitousCache();
+    clearBoardMemory();
+    restoreFetch();
+    stubFetch({
+      [FEED]: encodeFeed({ timestamp: NOW, entities }),
+      '/v5/stoptimes': stopTimesPayload(NOW_MS, [
+        { minutes: 5, stopId: '8331', routeId: '29', shortName: '29', tripId: '4697607' },
+      ]),
+    });
+    const { departures } = await fetchBoard(config, config.watched.stops[0], {
+      now: NOW_MS,
+      mono: 0,
+    });
+    assert.deepEqual(
+      departures.map((d) => [d.tripId, d.minutes, d.realtime]),
+      [['4697607', 8, true]],
+    );
+  }
 });
 
 test('the route of a headsign is a route of the table, or none', () => {

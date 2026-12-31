@@ -81,7 +81,8 @@ Quand il manque quelque chose à la liste, la carte le dit sous les passages.
 - **Les horaires, les directions** (avec la destination que le flux donne à chaque
   trajet) **et les descriptions des arrêts** viennent de
   Transitous, un service communautaire gratuit. Chacun de vos arrêts l’interroge
-  une fois par demi-heure (48 requêtes par jour) ; un arrêt filtré sur une ligne
+  une fois par demi-heure (48 requêtes par jour), un terminus à plusieurs quais, comme
+  Bridge Terminal (10001), deux fois (96) ; un arrêt filtré sur une ligne
   dans un grand terminus, jusqu’à trois fois de plus, pour trouver une ligne rare.
   Les arrêts suggérés et ceux que vous cherchez le sont environ une fois par jour.
   Un redémarrage de l’intégration le réinterroge.

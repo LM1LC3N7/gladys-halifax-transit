@@ -346,3 +346,26 @@ test('an alert that names no route nor stop reaches the ferry its words name', (
   assert.deepEqual(of('Bay closed at Woodside Ferry', [{ stopId: '6087' }]), [NORMAL, NORMAL]);
   assert.deepEqual(of('Detour at Woodside Ferry', [{ routeId: '60' }]), [NORMAL, NORMAL]);
 });
+
+test('an alert about both ferries tells one from the other', () => {
+  const { NOTICE, DISRUPTED } = LINE_STATUS;
+  const both = [{ routeId: 'FerD' }, { routeId: 'FerW' }];
+  for (const [header, description, expected] of [
+    ['Alderney has resumed. Woodside is cancelled.', '', [NOTICE, DISRUPTED]],
+    ['Woodside ferry suspended', 'Alderney service has resumed.', [NOTICE, DISRUPTED]],
+    ['Ferry update', 'Alderney is cancelled; Woodside is back in service', [DISRUPTED, NOTICE]],
+    ['Alderney has resumed and Woodside is cancelled', '', [NOTICE, DISRUPTED]],
+    ['Alderney ferry not running, but Woodside has resumed', '', [DISRUPTED, NOTICE]],
+    ['Alderney and Woodside ferries cancelled', '', [DISRUPTED, DISRUPTED]],
+    ['Alderney and Woodside ferries: service has resumed', 'Cancelled at 7:15.', [NOTICE, NOTICE]],
+    // What names neither is about both.
+    ['Alderney and Woodside ferries', 'Service suspended.', [DISRUPTED, DISRUPTED]],
+    ['Alderney ferry: holiday schedule', 'Woodside is cancelled.', [NOTICE, DISRUPTED]],
+  ]) {
+    const status = statuses(read([words('alderney', header, description, both)]));
+    assert.deepEqual([status.alderney, status.woodside], expected, `${header} ${description}`);
+  }
+  // The entities name a ferry its words do not: they are about it all the same.
+  const one = words('alderney', 'Woodside Ferry: 7:15 crossing cancelled');
+  assert.equal(statuses(read([one])).alderney, DISRUPTED);
+});
