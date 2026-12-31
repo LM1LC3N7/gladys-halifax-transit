@@ -15,7 +15,8 @@ devices: one per watched stop, one for the status of the two ferries
 Unofficial: not affiliated with nor endorsed by Halifax Transit or the
 municipality. Data: the static GTFS (shipped as a stop table in `gtfs/`), the
 GTFS-Realtime TripUpdates and service alerts (keyless, HTTPS), under the Open
-Government Licence – Halifax, and Transitous (directions, stop descriptions).
+Government Licence – Halifax, and Transitous (timetable, directions,
+stop descriptions).
 **No key anywhere. No logo, no brand in any displayed name** (the licence
 grants no right to the names, crests, logos or official marks of the
 provider): "Halifax" is the city; "Halifax Transit" stays in the trademark
@@ -45,7 +46,7 @@ one), `gladys-hamilton-transit`, `gladys-mississauga-transit`,
 (Montréal). Everything that names the network lives in `src/network.js`, its
 data in `gtfs/`, its texts in the manifest and the docs. Added here, for the
 sisters too: the TripProperties of a TripUpdate (`trip_id`, `trip_headsign`)
-read by the decoder, `routeOfHeadsign` (the route of a trip the feed sends
+read by the decoder, `realtime.routeId` (the route of a trip the feed sends
 without its route_id), and a feed gone (404, 410, a web page in its place)
 said as such (`FEED_GONE_MESSAGE`).
 
@@ -77,10 +78,11 @@ src/configLoader.js           getConfig() on `connected`, tried again until it a
 src/api/http.js               fetch with timeout, User-Agent, pause per source (/data), bounded bodies
 src/api/stops.js              the stop table (gtfs/): code → stop_ids, search, nearby, route labels
 src/api/gtfsRealtime.js       minimal GTFS-Realtime decoder (watched stops only; alerts)
-src/api/realtime.js           operator feeds (key or open): departures, feed caches, errors
+src/api/board.js              the board of a stop: the feed completed with the timetable
+src/api/realtime.js           operator feeds (key or open): reads, caches, dead feeds, errors
 src/api/lines.js              line status from the service alerts (GTFS-RT or translated JSON)
 src/api/bikes.js              bike share GBFS client, per-cycle cache, station search
-src/api/transitous.js         Transitous: departures of a stop code, descriptions
+src/api/transitous.js         Transitous: timetable of a stop code (30 min cache), descriptions
 src/status.js                 the connection status line: what the user must do next
 src/devices/index.js          device registry (typed + suggested + created) + manifest actions
 src/devices/suggestions.js    the stops and bike stations closest to the house
@@ -143,7 +145,12 @@ cards.
   field 6: trip_id = 1, trip_headsign = 5, trip_short_name = 6, checked on
   the raw protobuf); a trip comes as ADDED and again as DUPLICATED (6) with
   the same trip_id; cancelled trips with route_id "ecs"/"ecrl" carry no stop.
-  `departuresFromFeed` keeps one departure per trip_id. Each feed also exists
+  Measured on 2026-12-31: `start_date` is the day of service ("24:03" dated the day
+  before); a bus is announced with the trips it runs next, under the selector of the one
+  on a detour, the properties alone naming them; the two ferries are never listed
+  (10 reads from 19:20 to 23:22), only the timetable has them; nine trips in ten are listed 20
+  minutes before they start, one in seven an hour before.
+  The board keeps one departure per trip_id. Each feed also exists
   as `.json`.
 - **Line status**: `https://gtfs.halifax.ca/realtime/Alert/Alerts.pb`, same
   Last-Modified as the TripUpdates (unlike London's stale `.pb`). 30 alerts on
@@ -161,14 +168,19 @@ cards.
   cross-checked against `gtfs-realtime-bindings` 2.2.0; the TripProperties
   read is new here. Re-run such a check if you touch the wire-format code.
 - **Transitous**: ids are `ca-Halifax-Transit_<stop_id>`
-  (`ca-Halifax-Transit_10001`), real time included. Usage policy:
+  (`ca-Halifax-Transit_10001`), real time included (left aside). Its trip ids
+  (`20261230_23:57_ca-Halifax-Transit_4700484`) hold the day of service, the start of the
+  trip and the trip_id of the feed; a station answers with the stop_ids of its bays. Usage policy:
   open-source non-commercial, User-Agent with a contact, stay light — keep
   the caches.
 - **Politeness** (`src/api/http.js`): every request names the integration;
   a 429, a 5xx or no answer pauses that source (origin + path) for 1 minute
   doubling to 6 hours, never shorter than `Retry-After` (capped at 6 h);
   pauses run on the monotonic clock and are saved in `/data/pauses.json`
-  dated on the wall clock; bodies are read up to 8 MB (errors 64 KB). A feed
+  dated on the wall clock; bodies are read up to 8 MB (errors 64 KB). Requests
+  that fail together count once. All the stops share the pause of Transitous: a read it
+  held back is made as soon as it ends, a stop refused waits 5, 10, 20 then 30 minutes
+  and lets those refused less often go first (`retryAfter` in `src/api/transitous.js`). A feed
   "gone" (404, 410, a web page or an error document in its place whatever
   its Content-Type, a redirect loop past 3 hops, 401/403 of the open feed)
   pauses its source from the third read in a row: 5, 10, 30, then 60 min,
@@ -178,6 +190,42 @@ cards.
   a tenth of the interval, at most 5 s, is due (`readFloorMs`: 30 s -> 27 s);
   the TripUpdates cache lasts 1 s less (26 s at 30 s), so a tick let through
   always reads the network (no 60 s gap at the 30 s minimum).
+
+## The board of a stop (`src/api/board.js`)
+
+The feed alone said "no departure" at 8 % of the stops where a bus was due within the
+hour (10 reads, evening of 2026-12-30). What holds the two sources together:
+
+- **One bus, one departure.** `pairCalls` pairs each call of the feed with a call of
+  the timetable: trip_id and day of service, then, for a trip_id the timetable does not
+  have, the start time of the trip, the planned minute (when the feed gives `delay`), the
+  nearest one of the route within 10 minutes. The calls of a loop are paired in order. A
+  trip of after midnight dated by the calendar ("00:22" of the 31st for the "24:22" of the
+  30th) is the same run (`sameDay`). `run` is the timetable's name of the bus,
+  whichever source shows it, `planned` which of its calls: the scenes follow both.
+- **A scheduled departure is hidden** when its run is cancelled, followed past the
+  stop, or was given here a time that is now over (`lastSeen`).
+- **The last stop a trip lists is its terminus**, unless the timetable has the trip
+  leave from there.
+- **What is unknown is said** (`incomplete`, or an error with a `userMessage`), never
+  "no departure": timetable down, run out, not covering today
+  (`NETWORK.timetableLandmark` tells it from a quiet stop; not read, it tells nothing),
+  route without a number.
+- **The sisters share this code.** What differs is in `src/network.js`. Used here:
+  `timetableLandmark`, `realtime.deadFeedSeconds` (30 min) and `realtime.routeId(stopTime)`
+  (a trip sent without its route: the first word of its headsign).
+- **One bus, one trip_id** (`realtime.originalTrip`, `withoutTakenOver` in
+  `src/api/realtime.js`): a trip another bus takes over comes as "4697607_1" next to
+  "4697607", left at the schedule, then cancelled.
+
+## The scenes "departure approaching"
+
+Gladys compares an event only with the fields **stored in the scene**
+(`server/lib/scene/scene.triggers.js`): a field added to a trigger later matches every
+value in the scenes made before, `required` or not. So `departure_approaching` never
+gets a new field that splits its events: it stays "tracked live", and the choice is on
+`departure_approaching_tracking`. `test/approaching.test.js` checks both against the
+rule of the core.
 
 ## Conventions
 

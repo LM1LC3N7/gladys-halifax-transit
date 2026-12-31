@@ -44,6 +44,9 @@ test('decodes the header timestamp and the stop times of the watched stops only'
       stopId: '52743',
       routeId: '24',
       tripId: 'T1',
+      startDate: '20261010',
+      startTime: undefined,
+      lastListed: false,
       headsign: undefined,
       directionId: 1,
       tripScheduleRelationship: TRIP_SCHEDULE_RELATIONSHIP.SCHEDULED,
@@ -115,8 +118,9 @@ test('an empty watch list still walks the feed', () => {
   const feed = encodeFeed({ timestamp: NOW, entities: [{ tripUpdate: { trip: {} } }] });
   assert.deepEqual(decodeTripUpdates(feed, []), {
     timestamp: NOW,
+    tripCount: 1,
     stopTimes: [],
-    cancelledTripIds: [],
+    runs: [],
   });
 });
 
@@ -378,7 +382,7 @@ test('trip_properties: the trip_id of an empty descriptor, the headsign bounded'
       {
         tripUpdate: {
           trip: { tripId: 'T2', routeId: '1' },
-          tripProperties: { tripId: 'OTHER', tripHeadsign: '1 SPRING GARDEN' },
+          tripProperties: { tripId: 'OTHER', tripHeadsign: 'TO CIVIC CENTER' },
           stopTimeUpdates: [{ stopId: '8331', departure: { time: NOW + 120 } }],
         },
       },
@@ -392,5 +396,151 @@ test('trip_properties: the trip_id of an empty descriptor, the headsign bounded'
   // The descriptor's trip_id wins over the properties'.
   assert.equal(named.tripId, 'T2');
   assert.equal(named.routeId, '1');
-  assert.equal(named.headsign, '1 SPRING GARDEN');
+  assert.equal(named.headsign, 'TO CIVIC CENTER');
+});
+
+test('a trip on a detour and the next one of its vehicle: one selector, two trips', () => {
+  const update = (tripProperties, minutes) => ({
+    tripUpdate: {
+      trip: { affectedTripId: 'DETOURED' },
+      tripProperties,
+      stopTimeUpdates: [{ stopId: '8331', departure: { time: NOW + minutes * 60 } }],
+    },
+  });
+  const { stopTimes, runs } = decodeTripUpdates(
+    encodeFeed({
+      timestamp: NOW,
+      entities: [
+        update({ tripId: 'DETOURED' }, 1),
+        update({ tripId: 'NEXT' }, 30),
+        // The selector is all there is.
+        update(undefined, 2),
+        update({ tripId: '' }, 3),
+      ],
+    }),
+    ['8331'],
+  );
+  const expected = ['DETOURED', 'NEXT', 'DETOURED', 'DETOURED'];
+  assert.deepEqual(
+    stopTimes.map(({ tripId }) => tripId),
+    expected,
+  );
+  assert.deepEqual(
+    runs.map(({ tripId }) => tripId),
+    expected,
+  );
+});
+
+test('every trip is told with its day, its state and the first stop it still lists', () => {
+  const feed = encodeFeed({
+    entities: [
+      {
+        tripUpdate: {
+          trip: { tripId: 'A', startDate: '20261010', startTime: '24:05:00' },
+          stopTimeUpdates: [
+            { stopId: '1' },
+            { stopId: '2', departure: { time: NOW + 60, delay: -120 } },
+            { stopId: '3', departure: { time: NOW + 600 } },
+          ],
+        },
+      },
+      { tripUpdate: { trip: { tripId: 'B', scheduleRelationship: 3 } } },
+      { tripUpdate: { trip: { tripId: 'C', scheduleRelationship: 7 } } },
+    ],
+  });
+  assert.deepEqual(decodeTripUpdates(feed, []).runs, [
+    {
+      tripId: 'A',
+      startDate: '20261010',
+      startTime: '24:05:00',
+      cancelled: false,
+      nextScheduled: NOW + 180,
+    },
+    ...['B', 'C'].map((tripId) => ({
+      tripId,
+      startDate: undefined,
+      startTime: undefined,
+      cancelled: true,
+      nextScheduled: undefined,
+    })),
+  ]);
+  assert.equal(decodeTripUpdates(feed, []).tripCount, 3);
+});
+
+test('a call keeps when its trip started, and whether it is the last one listed', () => {
+  const feed = encodeFeed({
+    entities: [
+      {
+        tripUpdate: {
+          trip: { tripId: 'A', startDate: '20261010', startTime: '24:05:00' },
+          // The last stop twice, as some feeds double it, and once on the way.
+          stopTimeUpdates: [{ stopId: '9' }, { stopId: '2' }, { stopId: '9' }, { stopId: '9' }],
+          endsHere: true,
+        },
+      },
+      {
+        tripUpdate: { trip: { tripId: 'B' }, stopTimeUpdates: [{ stopId: '9' }, { stopId: '2' }] },
+      },
+    ],
+  });
+  assert.deepEqual(
+    decodeTripUpdates(feed, ['9']).stopTimes.map(({ tripId, startTime, lastListed }) => [
+      tripId,
+      startTime,
+      lastListed,
+    ]),
+    [
+      ['A', '24:05:00', false],
+      ['A', '24:05:00', true],
+      ['A', '24:05:00', true],
+      ['B', undefined, false],
+    ],
+  );
+});
+
+test('a delay counted from the wrong day is put back on the right one', () => {
+  // Rome, after midnight: the time is right, the delay a day out.
+  const delays = [90 - 86_400, 90 + 86_400, 90, -600, 43_000, undefined];
+  const feed = encodeFeed({
+    entities: delays.map((delay, index) => ({
+      tripUpdate: {
+        trip: { tripId: `T${index}` },
+        stopTimeUpdates: [{ stopId: '9', departure: { time: NOW + 600, delay } }],
+      },
+    })),
+  });
+  const { stopTimes, runs } = decodeTripUpdates(feed, ['9']);
+  assert.deepEqual(
+    stopTimes.map(({ departure }) => departure.delay),
+    [90, 90, 90, -600, 43_000, undefined],
+  );
+  assert.equal(runs[0].nextScheduled, NOW + 510);
+});
+
+test('a stop listed twice in a row is one stay, two stops in a row are two', () => {
+  const feed = encodeFeed({
+    entities: [
+      {
+        tripUpdate: {
+          trip: { tripId: 'A' },
+          stopTimeUpdates: [
+            { stopId: '9', stopSequence: 1, arrival: { time: 100 }, departure: { time: 110 } },
+            { stopId: '9', stopSequence: 2, arrival: { time: 400 } },
+            { stopId: '2', stopSequence: 3, departure: { time: 500 } },
+          ],
+        },
+      },
+    ],
+  });
+  assert.deepEqual(
+    decodeTripUpdates(feed, ['9', '2']).stopTimes.map(({ stopId, arrival, departure }) => [
+      stopId,
+      arrival?.time,
+      departure.time,
+    ]),
+    [
+      ['9', 100, 400],
+      ['2', undefined, 500],
+    ],
+  );
 });

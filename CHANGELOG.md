@@ -10,6 +10,51 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+### Security
+
+- `ws` 8.23.4 in the lock (GHSA-rx28-c24h-x234, memory exhaustion through retained buffers;
+  dependency of the integration SDK).
+
+### Added
+
+- The timetable (Transitous) completes the real time: the departures the municipality does
+  not announce yet are listed too, marked "~". A stop no longer says "no departure" (999)
+  when a bus is due in twenty minutes: 999 now means no departure, neither tracked nor
+  scheduled. Each stop asks Transitous once every half hour.
+- Scene trigger "Departure approaching (choice)": the choice of the departures that
+  count, tracked live only or also scheduled. The scenes made with "Departure
+  approaching" keep working unchanged, for the buses tracked live.
+- Scene variables "Tracked live (yes/no)" and "Tracked or scheduled", for both
+  triggers and for "Read the next departures", which also gets "Following one tracked
+  live".
+
+### Changed
+
+- "Read the next departures", the widget and the devices give a scheduled departure
+  when no tracked bus comes before it. The action fails when the list may miss the
+  route asked for, instead of answering "0 departure".
+- "Departure approaching" starts once per passage of a bus and number of minutes, even
+  when the estimate swings (a loop that comes back starts it again); never for a bus
+  already gone. An event Gladys refuses is sent once more.
+
+### Fixed
+
+- "No departure" (999) at 8 % of the stops where a bus was due within the hour.
+- The ferry stops read "no departure" while the ferries ran: the feed of the municipality
+  does not list them. Their timetable shows, marked "~".
+- A bus ending its trip at the stop was listed as a departure.
+- A timetable that does not answer or does not cover today is said: "(incomplete
+  list)", or "departures unknown".
+- A bus waiting at a stop, its arrival and its departure listed apart, is shown at the
+  time it leaves.
+- The logs hold neither the name of the house nor those of the stops.
+- One listed departure in five was the double of another, and took the place of the next
+  bus: the feed sends the next trips of a bus on a detour behind the name of that trip,
+  and a trip taken over by another bus under a second name.
+- Ferries: a notice that the service has resumed no longer reads as a disruption, and an
+  alert that names neither a route nor a stop counts for the ferry its text names.
+- `npm run update-stops`: a platform added to a terminal joins it, whatever its code.
+
 ## [0.1.1] - 2026-12-20
 
 ### Added

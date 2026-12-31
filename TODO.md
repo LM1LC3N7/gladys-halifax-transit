@@ -59,7 +59,7 @@
   trip also comes as ADDED and again as DUPLICATED. One departure per
   trip_id (the sisters' rule); the route of a trip without route_id is the
   first word of its headsign when the route table knows it
-  (`routeOfHeadsign`), else Transitous', else none. The headsign of the feed
+  (`realtime.routeId`), else Transitous', else none. The headsign of the feed
   is shown (title-cased, route dropped, "Term"/"Hfx"/"Dart" spelled out).
 - **Stop ids of the real time matched against the table** (2026-12-20, night):
   1,349 of 1,364 stop time updates; the 15 others are on stop_ids absent from
@@ -133,24 +133,85 @@
 - **`ws`**: the template's lock pinned 8.21.1 (audit high); `npm audit fix`
   moved it to 8.23.2 in the lock only.
 
+- **The timetable completes the feed** (2026-12-31, from
+  gladys-mississauga-transit 785fdd7): `src/api/board.js`, the same file in the sisters,
+  the parameters of the network in `src/network.js`.
+- **Two triggers for one event**, not a new field on the first one: Gladys only
+  compares the fields a scene holds, so a scene made before `tracking` would have
+  matched both kinds of event, run twice per bus, and for scheduled ones
+  (CLAUDE.md, "The scenes").
+- **"Read the next departures" may now give a scheduled departure**, in the scenes made
+  before too: it is the next bus. Those that want a tracked one test the output
+  "Tracked live (yes/no)". The same for scenes on the minutes of a stop device.
+- **The stop Transitous refused the least goes first at the end of a pause**
+  (`letsOthersGo`, src/api/transitous.js): after a failure of Transitous of 20 minutes or
+  more, a stop refused for good, first in the list, took the end of every pause and left
+  the others without a timetable. Simulated over 36 hours with 10 stops (2026-12-31), minutes
+  without a timetable for the others: 1 to 7 with 1 to 3 such stops and a failure of up to
+  40 minutes; after 240 minutes, 1 with one such stop, 181 with two, 901 with three; after
+  600 minutes, 542 to 901 (605 with none: the pause itself).
+- **A trip sent in two updates, minutes apart**, keeps its planned time and direction on
+  both (`pairCalls`, src/api/board.js), and is remembered until the later one has gone by.
+- **One bus under two trip_ids** (2026-12-31). The decoder reads the trip_id of
+  `trip_properties` before the `modified_trip` selector: the feed sends the next trip of a
+  bus behind the selector of the one on a detour. And "4697607_1" (`originalTrip`): a trip
+  taken over by another bus, sent ADDED then DUPLICATED under that name, its own update left
+  at the schedule, then cancelled. The second name takes the first one back and replaces its
+  update. Measured on 10 reads of 2026-12-30: 10,793 of the 54,670
+  departures listed within the hour were the double of another (same route, same second),
+  9 of 53,649 now.
+- **r2 minors done** (2026-12-31): resumption notice, ferry alert without entity, the three
+  tests (Woodside by its terminal, "not running", a cancellation by `affected_trip_id`),
+  host clock ahead (docs, "Troubleshooting"), gone pause that no longer shortens a pause
+  asked for by the server (`src/api/http.js` of the pilot).
+- **`update-stops`** keeps the key of every stop of the table, and a platform added to a
+  station joins it, with or without a code (tests in `test/stops.test.js`).
+- **Direction not compared** when pairing: five of the seven networks read on
+  2026-12-30 number it their own way in the feed.
+
+## Known limits
+
+- A restart loses what the scenes were sent and which bus has gone by: a mark may fire
+  again, and a bus gone early may come back as "~" until its scheduled time.
+- A day without any service at all (none at Halifax in this GTFS) would read "unknown", not
+  "no departure": it cannot be told from a timetable not renewed.
+- A bus over 30 minutes late when the integration starts has no planned time (the first
+  read of the timetable starts 30 minutes back).
+- A loop of less than 20 minutes back at its first stop: its arrival is taken for its
+  departure when the feed does not list the first one any more.
+- A route filter at a stop with more than 400 departures in the next 999 minutes: a
+  first departure after them reads "no departure". Bridge
+  Terminal has 1,079 a day: 400 are 5.6 hours at the busiest. Filtered on the 50, it said
+  so for 218 minutes of a simulated day, with a bus due within 999 minutes.
+- A loop when the timetable does not answer: the scene starts for the first passage only
+  (nothing tells the second one from a late first one).
+- After a long failure of Transitous (10 hours), its pause may last up to 6 hours more
+  (after a restart during a failure of an hour, up to an hour and a quarter more):
+  the stops show the tracked buses only, "(incomplete list)".
+- A feed that dates the trips of after midnight by the calendar, without a start time: a
+  cancellation of the night after, sent a day ahead, would hide the bus of tonight.
+- A trip neither named, nor dated by its start, nor by a delay is paired with the
+  nearest scheduled one of its route within 10 minutes. Not seen here.
+- Most times of the timetable have seconds, Transitous gives whole minutes: a "~" may go
+  up to a minute early.
+- After the last day of the GTFS (2027-02-21), Transitous has nothing until the next one is
+  published: only the tracked buses show.
+
 ## Open questions for Louis
 
 - None.
 
 ## Next
 
-- Mutants: `scripts/mutants.json` (73: the family's, London's JSON ones kept
+- Mutants: the 358 of `scripts/mutants.json` killed on 2026-12-31; the suite run 20 times
+  under `node:22-alpine` without a failure, `gi ci` green. The first 73 (the family's, London's JSON ones kept
   since the code stays, 18 Halifax ones: alert titles and texts, stop
   names, HTTPS, brand, headsign words, ferry names, trip_properties,
   headsign route, web page, 404, attribution; and 23 of review r1). Run them
   again after a change of a guard.
-- Measure the night window (02:00-04:30 Halifax time): the TripUpdates
-  header must keep moving with zero trips, or `DEAD_FEED_SECONDS` would fail
-  the stops every night. Seen at 01:38 (2026-12-20): 239 bytes, header 2 s old.
+  Across midnight (21 reads five minutes apart, 2026-12-30 23:40 to 01:20 local):
+  no stop wrongly empty (4.1 % within the hour in v0.1.1), no double, the header of the
+  feed 16 s old at most (72 reads, 19:22 to 01:22).
 - Check a ferry alert when one comes, and the ferries in the TripUpdates by
-  day.
+  day (not listed on 2026-12-30 from 19:20 to 23:22, while they ran: 999 in v0.1.1, "~" now).
 - Regenerate `gtfs/` when the next GTFS (after 2027-02-21) adds stops.
-
-## Next patch
-
-Next patch: r2 minors (cancellation keyword on resumption notice, ferry alert without entity, 3 missing tests, host clock ahead, gone-pause override).

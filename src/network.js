@@ -132,6 +132,13 @@ export const NETWORK = {
   transitousPrefix: 'ca-Halifax-Transit_',
 
   /**
+   * A stop served every day, holidays included, never more than 317 minutes without a
+   * departure in the whole GTFS (2026-11-30 to 2027-02-21): when it has none either,
+   * the timetable does not cover today (src/api/transitous.js `timetableCovers`).
+   */
+  timetableLandmark: '8331',
+
+  /**
    * The real time, open: no key, no account. The GTFS-Realtime TripUpdates
    * use the stop_ids, trip_ids and route_ids of the static GTFS; the service
    * alerts come from `Alerts.pb`, rebuilt with the TripUpdates (same
@@ -147,6 +154,31 @@ export const NETWORK = {
     portal: 'https://data-hrm.hub.arcgis.com/pages/open-data-downloads#halifax_transit',
     tripUpdatesUrl: `${FEEDS}/TripUpdate/TripUpdates.pb`,
     alertsUrl: `${FEEDS}/Alert/Alerts.pb`,
+    /**
+     * The shortest refresh interval of the TripUpdates. Halifax rebuilds them about
+     * every 15 s (Last-Modified 04:46:31, 04:46:46, 04:47:01 UTC on 2026-12-20): at
+     * 30 s the feed is read about every 30 s (never under 26 s, `feedMaxAgeMs`),
+     * still slower than the data.
+     */
+    rebuildMs: 30_000,
+    /** The feed is refused when its header is older than this (as since 0.1.0). */
+    deadFeedSeconds: 30 * 60,
+    /**
+     * The route_id of a stop time. Halifax sends a second update of some trips with an
+     * empty trip descriptor: its route is the first word of its headsign ("10C WESTPHAL
+     * VIA MICMAC" is the 10C), when the route table knows it.
+     * @param {{ routeId?: string, headsign?: string }} stopTime
+     */
+    routeId: ({ routeId, headsign }) =>
+      routeId ?? /^(\S{1,8})\s/.exec(String(headsign ?? '').slice(0, 16))?.[1],
+    /**
+     * The trip behind a second trip_id. A trip another bus takes over (or one put
+     * back after a cancellation) comes again as "4697607_1", ADDED then DUPLICATED,
+     * while "4697607" stays in the feed, at its schedule, then cancelled: one bus
+     * (2026-12-31, 4 trips of 10 reads; no trip_id of the GTFS is written so).
+     * @param {string | undefined} tripId
+     */
+    originalTrip: (tripId) => /^(\d+)_\d+$/.exec(tripId ?? '')?.[1],
     /**
      * Most alerts of the feed name a route AND a stop (stop closures, the
      * detours too): an alert naming a stop of a watched line counts as a
@@ -189,7 +221,8 @@ export const NETWORK = {
    * are the GTFS route_id values. `terminalsOnly`: every stop of the route is
    * one of its two terminals (1073-1075), so an alert naming the route and a
    * stop is read like a route alert — a ferry terminal out of service is the
-   * crossing out of service (src/api/lines.js). The `id` keys are forever: Gladys keys the
+   * crossing out of service (src/api/lines.js). `words`: what names the line in an
+   * alert that names no route nor stop. The `id` keys are forever: Gladys keys the
    * features, the history and the scenes on them.
    */
   lines: [
@@ -197,12 +230,14 @@ export const NETWORK = {
       id: 'alderney',
       routeIds: ['FerD'],
       terminalsOnly: true,
+      words: /\balderney\b/i,
       name: { en: 'Alderney ferry', fr: 'Ferry Alderney' },
     },
     {
       id: 'woodside',
       routeIds: ['FerW'],
       terminalsOnly: true,
+      words: /\bwoodside\b/i,
       name: { en: 'Woodside ferry', fr: 'Ferry Woodside' },
     },
   ],

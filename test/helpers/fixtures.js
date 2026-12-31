@@ -69,6 +69,9 @@ export function stopTimesPayload(now, entries) {
           cancelled = false,
           realTime = false,
           pickupType = 'NORMAL',
+          tripId,
+          date = '20261011',
+          startTime = '04:31',
         },
         index,
       ) => ({
@@ -81,7 +84,7 @@ export function stopTimesPayload(now, entries) {
         },
         realTime,
         headsign,
-        tripId: `20261011_04:31_${prefix}T${index}`,
+        tripId: `${date}_${startTime}_${prefix}${tripId ?? `T${index}`}`,
         routeId: `${prefix}${routeId}`,
         routeShortName: shortName,
         cancelled,

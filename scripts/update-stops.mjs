@@ -10,16 +10,19 @@
 // container to read a 2 MB file out of it. The table also makes the stop
 // search and the "near my home" suggestions instant and free of any request.
 //
-// Stop ids and codes are stable across the operator's schedule changes; run
-// this script before a release when the operator adds stops (a code missing
-// from the table is reported to the user as unknown).
+// Run this script before a release when the operator adds stops (a code missing
+// from the table is reported to the user as unknown). The key of a stop is the id
+// of the devices of the users: a stop already in the table keeps it, whatever the
+// operator does of its code (another network gave new ones to nearly all its stops
+// in one GTFS), and stays when the GTFS has it no more. A platform added to a station
+// joins it.
 //
 // No dependency: the archive is read with a minimal ZIP reader (central
 // directory + raw inflate, both in node:zlib's reach) and a CSV parser that
 // handles the quoted fields of GTFS.
 // -----------------------------------------------------------------------------
 
-import { writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { NETWORK } from '../src/network.js';
 import { USER_AGENT } from '../src/api/http.js';
@@ -118,7 +121,7 @@ export function parseCsv(text) {
  * @param {Record<string, string>} route
  */
 export function routeLabel(route) {
-  // A network may name some routes its own way (YRT: "Viva Blue"); Halifax names its two ferries.
+  // A network may name some routes its own way (YRT: "Viva Blue").
   const own = NETWORK.gtfs.routeLabel?.(route);
   if (own) return own;
   const short = (route.route_short_name ?? '').replace(/^0+(?=.)/, '');
@@ -126,13 +129,28 @@ export function routeLabel(route) {
 }
 
 /**
- * The stop table: one entry per stop code.
+ * The stop_id behind the one a GTFS made of two services gives a stop whose
+ * description changed in between: "1312_merged_2244237" and "1312_merged_2244243"
+ * are the 1312 of the real-time feed.
+ */
+const ownId = (id) => id.replace(/_merged_\d+$/, '');
+
+/** A row that is a stop or a platform, neither a station nor one of its entrances. */
+const isStop = (row) => ['', '0'].includes(row.location_type ?? '');
+const isStation = (row) => row.location_type === '1';
+
+/**
+ * The stop table: one entry per stop.
  *
  * A code may cover several GTFS stops: the platforms of a station share the
  * station's code at OC Transpo, and a station row (location_type 1) stands
  * for its platforms. `ids` lists every stop_id the real-time feed may use for
  * the code; `query` the ids to ask Transitous (the station when there is
  * one: Transitous answers for a station with the departures of its platforms).
+ * A platform with a code of its own is a stop too, next to its station.
+ *
+ * Several stops of one code with no station nor common parent are not one place:
+ * each gets the key `<code>-<stop_id>`, and `shared` lists the keys behind the code.
  *
  * A 7th element, 1, marks a code whose every stop_id is in `scheduleOnly`:
  * the real-time feed leaves it out, its departures are the timetable.
@@ -140,53 +158,112 @@ export function routeLabel(route) {
  * @param {Record<string, string>[]} rows of stops.txt
  * @param {(row: Record<string, string>) => string} stopName
  * @param {Set<string>} [scheduleOnly] stop_ids the real-time feed leaves out
- * @returns {([string, string, number, number, string[], string[]] |
- *   [string, string, number, number, string[], string[], 1])[]}
- *   [code, name, lat, lon, ids, query, scheduleOnly?]
+ * @param {{ stops: (string | number | string[])[][], shared?: Record<string, string[]> }}
+ *   [known] the table as it is: its stops keep their key, found by their stop_ids
+ * @returns {{ stops: (string | number | string[])[][], shared: Record<string, string[]> }}
+ *   stops: [key, name, lat, lon, ids, query, scheduleOnly?]
  */
-export function buildStops(rows, stopName, scheduleOnly = new Set()) {
-  const byCode = new Map();
+export function buildStops(rows, stopName, scheduleOnly = new Set(), known = { stops: [] }) {
   const children = new Map();
   for (const row of rows) {
     // A station stands for its platforms (location_type 0), not for its
     // entrances (2): only a platform has departures.
-    if (row.parent_station && ['', '0'].includes(row.location_type ?? '')) {
-      const list = children.get(row.parent_station) ?? [];
-      list.push(row.stop_id);
-      children.set(row.parent_station, list);
-    }
-    // Entrances, generic nodes and boarding areas have no departures.
-    if (!row.stop_code || !['', '0', '1'].includes(row.location_type ?? '')) continue;
-    const list = byCode.get(row.stop_code) ?? [];
-    list.push(row);
-    byCode.set(row.stop_code, list);
+    if (!row.parent_station || !isStop(row)) continue;
+    children.set(row.parent_station, [...(children.get(row.parent_station) ?? []), row.stop_id]);
   }
-  const stops = [];
-  for (const [code, group] of byCode) {
-    const station = group.find((row) => row.location_type === '1');
-    const main = station ?? group[0];
-    const ids = new Set(group.map((row) => row.stop_id));
-    if (station) {
-      for (const child of children.get(station.stop_id) ?? []) ids.add(child);
-    }
-    const parents = new Set(group.map((row) => row.parent_station || row.stop_id));
-    const query = station
-      ? [station.stop_id]
-      : parents.size === 1 && group.length > 1
-        ? [...parents]
-        : group.map((row) => row.stop_id);
+  /** The stop_ids of some rows, with the platforms of the stations among them. */
+  const idsOf = (group) =>
+    group.flatMap((row) => [
+      row.stop_id,
+      ...(isStation(row) ? (children.get(row.stop_id) ?? []) : []),
+    ]);
+
+  const shared = Object.fromEntries(
+    Object.entries(known.shared ?? {}).map(([code, keys]) => [code, [...keys]]),
+  );
+  const entryOf = (key, main, ids, query) => {
     const entry = [
-      code,
+      key,
       stopName(main),
       Number(Number(main.stop_lat).toFixed(6)),
       Number(Number(main.stop_lon).toFixed(6)),
-      [...ids],
+      ids,
       query,
     ];
-    if ([...ids].every((id) => scheduleOnly.has(id))) entry.push(1);
-    stops.push(entry);
+    if (ids.every((id) => scheduleOnly.has(id))) entry.push(1);
+    return entry;
+  };
+
+  const byOwnId = new Map();
+  for (const row of rows) {
+    byOwnId.set(ownId(row.stop_id), [...(byOwnId.get(ownId(row.stop_id)) ?? []), row]);
   }
-  return stops.sort((a, b) => a[0].localeCompare(b[0], 'en', { numeric: true }));
+  const knownKeys = new Set(known.stops.map(([key]) => key));
+  /** The stop_ids that need no entry of their own. */
+  const placed = new Set();
+  const stops = known.stops.map((old) => {
+    const [key, , , , ids, query] = old;
+    const code = key.split('-')[0];
+    const all = [...new Set(ids.map(ownId))].flatMap((id) => byOwnId.get(id) ?? []);
+    const stations = all.filter(isStation).map((row) => row.stop_id);
+    const isPlatform = (row) => isStop(row) && stations.length > 0;
+    // A platform given to another station leaves this one.
+    const found = all.filter((row) => !isPlatform(row) || stations.includes(row.parent_station));
+    if (found.length === 0) return old;
+    // A platform added under the code of its station, or of the platforms next to it.
+    const parents = new Set([...stations, ...found.map((row) => row.parent_station)]);
+    parents.delete('');
+    const added = (parents.size > 0 ? rows : []).filter(
+      (row) => isStop(row) && row.stop_code === code && parents.has(row.parent_station),
+    );
+    for (const row of [...found, ...added]) {
+      // A platform of a station with a code of its own is a stop too.
+      if (!isPlatform(row) || !row.stop_code || row.stop_code === code) placed.add(row.stop_id);
+    }
+    // The description the key comes from, when the GTFS has several.
+    const main = found.find((row) => row.stop_code === code) ?? found[0];
+    const given = idsOf([...found, ...added]);
+    const kept = ids.filter((id) => id === ownId(id) && !all.some((row) => row.stop_id === id));
+    // The feed says "1312", Transitous one or the other of the merged ids, whichever
+    // is asked. A parent without a code of its own may be asked too.
+    return entryOf(
+      key,
+      main,
+      [...new Set([...kept, ...given])],
+      query.every((id) => given.includes(id) || parents.has(id)) ? query : [main.stop_id],
+    );
+  });
+
+  const byCode = new Map();
+  for (const row of rows) {
+    // Entrances, generic nodes and boarding areas have no departures.
+    if (placed.has(row.stop_id) || !row.stop_code || !(isStop(row) || isStation(row))) continue;
+    byCode.set(row.stop_code, [...(byCode.get(row.stop_code) ?? []), row]);
+  }
+  for (const [code, group] of byCode) {
+    const station = group.find(isStation);
+    const parents = new Set(group.map((row) => row.parent_station));
+    const oneParent = parents.size === 1 && !parents.has('') && !parents.has(undefined);
+    // A code of the table is not given to another stop.
+    const taken = knownKeys.has(code) || Object.hasOwn(shared, code);
+    if (!taken && (group.length === 1 || station || oneParent)) {
+      const ids = [...new Set(idsOf(group))];
+      const query = station ? [station.stop_id] : group.length > 1 ? [...parents] : ids;
+      stops.push(entryOf(code, station ?? group[0], ids, query));
+      continue;
+    }
+    shared[code] ??= [];
+    for (const row of group) {
+      const key = `${code}-${row.stop_id}`;
+      shared[code].push(key);
+      stops.push(entryOf(key, row, [...new Set(idsOf([row]))], [row.stop_id]));
+    }
+  }
+  const byKey = (a, b) => a.localeCompare(b, 'en', { numeric: true });
+  return {
+    stops: stops.sort((a, b) => byKey(a[0], b[0])),
+    shared: Object.fromEntries(Object.entries(shared).sort(([a], [b]) => byKey(a, b))),
+  };
 }
 
 /**
@@ -250,7 +327,7 @@ async function main() {
   };
 
   const generated = new Date().toISOString().slice(0, 10);
-  const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes
+  const scheduleOnly = NETWORK.gtfs.scheduleOnlyRoutes?.length
     ? stopsServedOnlyBy(
         entries.get('trips.txt')().toString('utf8'),
         entries.get('stop_times.txt')().toString('utf8'),
@@ -260,23 +337,31 @@ async function main() {
   // A regional feed (ETS) also lists the stops of its neighbours: only the
   // operator's own are kept.
   const keepStop = NETWORK.gtfs.keepStop ?? (() => true);
-  const stops = buildStops(read('stops.txt').filter(keepStop), stopName, scheduleOnly);
+  const table = 'gtfs/stops.json';
+  const known = existsSync(table) ? JSON.parse(readFileSync(table, 'utf8')) : undefined;
+  const rows = read('stops.txt').filter(keepStop);
+  const { stops, shared } = buildStops(rows, stopName, scheduleOnly, known);
   const routes = buildRoutes(read('routes.txt'));
 
   mkdirSync('gtfs', { recursive: true });
   // One stop per line: the diff of a regeneration then reads stop by stop.
   writeFileSync(
-    'gtfs/stops.json',
+    table,
     `{"generated":"${generated}","source":${JSON.stringify(url)},"terms":${JSON.stringify(NETWORK.gtfs.termsUrl)},"stops":[\n` +
       stops.map((stop) => JSON.stringify(stop)).join(',\n') +
-      '\n]}\n',
+      `\n]${Object.keys(shared).length > 0 ? `,"shared":${JSON.stringify(shared)}` : ''}}\n`,
   );
   writeFileSync(
     'gtfs/routes.json',
     `${JSON.stringify({ generated, source: url, terms: NETWORK.gtfs.termsUrl, routes }, null, 1)}\n`,
   );
+  const inGtfs = new Set(rows.map((row) => row.stop_id));
+  const gone = stops.filter(([, , , , ids]) => !ids.some((id) => inGtfs.has(id)));
+  if (gone.length > 0) {
+    console.log(`Kept, though not in the GTFS any more: ${gone.map(([key]) => key).join(', ')}`);
+  }
   console.log(
-    `${stops.length} stop codes (${stops.filter((stop) => stop[6]).length} timetable only), ` +
+    `${stops.length} stops (${Object.keys(shared).length} codes shared by several stops, ${stops.filter((stop) => stop[6]).length} timetable only), ` +
       `${Object.keys(routes).length} routes written to gtfs/`,
   );
 }

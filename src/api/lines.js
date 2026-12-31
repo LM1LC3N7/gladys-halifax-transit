@@ -106,15 +106,55 @@ const SERVICE_STOPPED =
   /\b(cancel(?:l?ed|lations?)|suspended|no (?:ferry )?service|not running)\b/i;
 
 /**
+ * The words of the crossings back ("service has resumed"), and what makes them
+ * still to come ("until service has resumed").
+ */
+const SERVICE_BACK =
+  /\b(?:(?:has|have) (?:now |since |been )*(?:resumed|restored)|service (?:is )?(?:now )?(?:resumed|restored)|back (?:in|to) (?:service|normal)|no longer (?:cancell?ed|suspended))\b/i;
+const NOT_YET = /\b(?:until|till|once|when|if|will|expected|not|remains?|still)\b/i;
+
+/** @param {object} alert */
+const wordsOf = (alert) =>
+  [...(alert?.headerText ?? []), ...(alert?.descriptionText ?? [])].map((entry) =>
+    String(entry?.text ?? '').slice(0, 2_000),
+  );
+
+/**
+ * Whether the words of an alert say the service is stopped now. A notice of the
+ * service back names what was cancelled: it stops nothing.
+ * @param {object} alert
+ */
+function saysStopped(alert) {
+  const words = wordsOf(alert).join(' . ');
+  if (!SERVICE_STOPPED.test(words)) return false;
+  return !words.split(/[.!?;\n]+/).some((part) => SERVICE_BACK.test(part) && !NOT_YET.test(part));
+}
+
+/**
  * The status an alert describes for a line whose stops are all terminals: its
  * effect, or its words saying the crossings are cancelled or suspended.
  * @param {object} alert
  */
 export function classifyTerminalAlert(alert) {
-  const words = [...(alert?.headerText ?? []), ...(alert?.descriptionText ?? [])]
-    .map((entry) => String(entry?.text ?? '').slice(0, 2_000))
-    .join(' ');
-  return SERVICE_STOPPED.test(words) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);
+  return saysStopped(alert) ? LINE_STATUS.DISRUPTED : classifyAlert(alert);
+}
+
+/**
+ * The lines an alert without any route nor stop names in its words (`words` of
+ * the line in src/network.js): the ferry it names, or all of them when it only
+ * says "ferry".
+ * @param {object} alert
+ * @returns {Set<string>}
+ */
+function linesNamedBy(alert) {
+  if ((alert.informedEntities ?? []).some((entity) => entity.routeId || entity.stopId)) {
+    return new Set();
+  }
+  const words = wordsOf(alert).join(' ');
+  const candidates = LINES.filter((line) => line.words);
+  if (!/\bferr(?:y|ies)\b/i.test(words)) return new Set();
+  const named = candidates.filter((line) => line.words.test(words));
+  return new Set((named.length > 0 ? named : candidates).map((line) => line.id));
 }
 
 // The worst status wins when a line has several alerts.
@@ -169,7 +209,10 @@ export function parseAlerts(
     const entities = alert.informedEntities ?? [];
     const lineIds = (list) =>
       new Set(list.map((entity) => lineOfRoute.get(entity.routeId)).filter(Boolean));
-    const affected = lineIds(entities.filter((entity) => entity.routeId && !entity.stopId));
+    const affected = new Set([
+      ...lineIds(entities.filter((entity) => entity.routeId && !entity.stopId)),
+      ...linesNamedBy(alert),
+    ]);
     // An operator that names a stop in every alert of a route (London, Halifax: a detour
     // names the stop where it starts) has them read as notices of the route:
     // a closed stop is news, never a route out of service.
@@ -198,7 +241,7 @@ export function parseAlerts(
   }
 
   const result = [...lines.values()].map(
-    ({ messages, routeIds: _routeIds, terminalsOnly: _terminalsOnly, ...line }) => ({
+    ({ messages, routeIds: _routeIds, terminalsOnly: _terminalsOnly, words: _words, ...line }) => ({
       ...line,
       // The message shown is the one of the status retained.
       message: boundMessage(
@@ -217,11 +260,13 @@ export function parseAlerts(
  * @param {string} [message]
  */
 export function unknownLines(message = '') {
-  return LINES.map(({ routeIds: _routeIds, terminalsOnly: _terminalsOnly, ...line }) => ({
-    ...line,
-    status: LINE_STATUS.UNKNOWN,
-    message,
-  }));
+  return LINES.map(
+    ({ routeIds: _routeIds, terminalsOnly: _terminalsOnly, words: _words, ...line }) => ({
+      ...line,
+      status: LINE_STATUS.UNKNOWN,
+      message,
+    }),
+  );
 }
 
 /**

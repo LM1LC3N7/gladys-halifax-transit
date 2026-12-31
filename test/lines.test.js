@@ -98,6 +98,8 @@ test('a ferry alert naming a terminal is read by its effect and words (review r1
     'Woodside Ferry: 7:15 crossing canceled',
     'Ferry service suspended (high winds)',
     'Cancellations on the Alderney ferry',
+    'The Alderney ferry is not running',
+    'No service on the Alderney ferry',
   ]) {
     const alert = lineAlert('alderney', text, {
       effect: 7,
@@ -155,7 +157,11 @@ test('the ferries are the GTFS routes FerD and FerW (review r1, M7)', () => {
     woodside: LINE_STATUS.NOTICE,
   });
   // Nothing of the network's own fields leaks into a published line.
-  assert.ok(status.lines.every((line) => !('terminalsOnly' in line) && !('routeIds' in line)));
+  assert.ok(
+    status.lines.every(
+      (line) => !('terminalsOnly' in line) && !('routeIds' in line) && !('words' in line),
+    ),
+  );
 });
 
 test('a detour is a notice, the worst status wins, messages of that status only', () => {
@@ -288,4 +294,55 @@ test('the message of a line is bounded, cut at a word', () => {
   assert.equal(boundMessage('short'), 'short');
   assert.equal(boundMessage('x'.repeat(MAX_MESSAGE)), 'x'.repeat(MAX_MESSAGE));
   assert.equal(boundMessage('x'.repeat(MAX_MESSAGE + 1)).length, MAX_MESSAGE);
+});
+
+const words = (id, header, description = '', informedEntities = undefined) =>
+  lineAlert(id, header, {
+    effect: 7,
+    severity: 3,
+    descriptionText: [{ text: description, language: 'en' }],
+    informedEntities: informedEntities ?? [{ routeId: routeOf(id), stopId: '1075' }],
+  });
+
+test('the Woodside ferry too: an alert at its terminal that stops it is a disruption', () => {
+  const status = statuses(read([words('woodside', 'Woodside ferry: service suspended')]));
+  assert.deepEqual(status, { alderney: LINE_STATUS.NORMAL, woodside: LINE_STATUS.DISRUPTED });
+});
+
+test('a notice of the service back is a notice, whatever was cancelled before', () => {
+  for (const [header, description] of [
+    ['Alderney ferry service has resumed', 'The 7:15 crossing was cancelled.'],
+    ['Ferry service resumed', 'Earlier cancellations are over.'],
+    ['Alderney ferry back to normal after the wind', 'Cancelled crossings: 7:15, 7:30.'],
+    ['Alderney ferry: back in service', 'It was suspended due to high winds.'],
+    ['Alderney ferry is no longer suspended', ''],
+    ['Ferry update', 'Cancelled trips earlier today. Service has now been restored.'],
+  ]) {
+    const status = statuses(read([words('alderney', header, description)]));
+    assert.equal(status.alderney, LINE_STATUS.NOTICE, header);
+  }
+  // Still to come: stopped for now.
+  for (const [header, description] of [
+    ['Alderney ferry suspended', 'No crossing until service has resumed.'],
+    ['Alderney ferry cancelled', 'We will let you know once service has been restored.'],
+    ['Alderney ferry not running', 'It is expected back in service at 5 pm.'],
+  ]) {
+    const status = statuses(read([words('alderney', header, description)]));
+    assert.equal(status.alderney, LINE_STATUS.DISRUPTED, header);
+  }
+});
+
+test('an alert that names no route nor stop reaches the ferry its words name', () => {
+  const of = (header, entities = []) =>
+    Object.values(statuses(read([words('alderney', header, '', entities)])));
+  const { NORMAL, NOTICE, DISRUPTED } = LINE_STATUS;
+  assert.deepEqual(of('Alderney ferry: holiday schedule'), [NOTICE, NORMAL]);
+  assert.deepEqual(of('Woodside Ferry cancelled due to fog'), [NORMAL, DISRUPTED]);
+  assert.deepEqual(of('Ferries: holiday schedule', [{ agencyId: 'HT' }]), [NOTICE, NOTICE]);
+  assert.deepEqual(of('Ferry service cancelled'), [DISRUPTED, DISRUPTED]);
+  // Not about a ferry, or about something the entities name.
+  assert.deepEqual(of('Holiday schedule'), [NORMAL, NORMAL]);
+  assert.deepEqual(of('Detour near Alderney Dr'), [NORMAL, NORMAL]);
+  assert.deepEqual(of('Bay closed at Woodside Ferry', [{ stopId: '6087' }]), [NORMAL, NORMAL]);
+  assert.deepEqual(of('Detour at Woodside Ferry', [{ routeId: '60' }]), [NORMAL, NORMAL]);
 });

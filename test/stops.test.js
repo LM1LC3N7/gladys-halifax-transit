@@ -58,6 +58,22 @@ test('route ids become the labels riders use', () => {
   assert.equal(normalizeRoute('45a'), '45A');
 });
 
+test('a route id of the feed is looked up in the table only', () => {
+  assert.equal(routeLabel('constructor'), null);
+  assert.equal(routeLabel('toString'), null);
+});
+
+test('what a sister network says of its routes', (t) => {
+  const own = { routeLabel: NETWORK.routeLabel, keepRouteZeros: NETWORK.keepRouteZeros };
+  t.after(() => Object.assign(NETWORK, own));
+  // Hamilton, Guelph: the table of the day first, then the one shipped.
+  NETWORK.routeLabel = (id) => (id === '5829' ? '10' : null);
+  assert.deepEqual(['5829', '29', 'nope'].map(routeLabel), ['10', '29', null]);
+  // Rome: "05" and "5" are two lines.
+  NETWORK.keepRouteZeros = true;
+  assert.equal(normalizeRoute(' 05b '), '05B');
+});
+
 test('the stops near a point come closest first, within the radius', () => {
   // Lemarchant St Before University Ave.
   const near = stopsNear({ lat: 44.637, lon: -63.5905 }, 350);
@@ -126,11 +142,14 @@ test('the stop table groups the platforms of a station under its code', () => {
       'Z,,NO CODE,45,-75,0,',
     ].join('\n'),
   );
-  const stops = buildStops(rows, (row) => row.stop_name);
+  const { stops, shared } = buildStops(rows, (row) => row.stop_name);
   assert.deepEqual(stops, [
-    ['0513', 'WOODROFFE / STRANDHERD', 45.27, -75.75, ['X', 'Y'], ['X', 'Y']],
+    // No common parent: two places, two stops.
+    ['0513-X', 'WOODROFFE / STRANDHERD', 45.27, -75.75, ['X'], ['X']],
+    ['0513-Y', 'STRANDHERD / WOODROFFE', 45.27, -75.75, ['Y'], ['Y']],
     ['3009', 'RIDEAU', 45.4262, -75.6917, ['S', 'A', 'B'], ['S']],
   ]);
+  assert.deepEqual(shared, { '0513': ['0513-X', '0513-Y'] });
   assert.equal(gtfsRouteLabel({ route_id: '1', route_short_name: '099' }), '99');
   // A network versioning its route_ids (ETS): the short name maps too.
   assert.deepEqual(
@@ -145,6 +164,127 @@ test('the stop table groups the platforms of a station under its code', () => {
     gtfsRouteLabel({ route_id: '2', route_short_name: '', route_long_name: 'Expo Line' }),
     'Expo Line',
   );
+});
+
+test('a new GTFS changes no key of the table and drops no stop', () => {
+  const header = 'stop_id,stop_code,stop_name,stop_lat,stop_lon,parent_station';
+  const first = buildStops(
+    parseCsv(
+      [
+        header,
+        '7,100,Alone,45.1,-75.1,',
+        '8,200,East,45.2,-75.2,',
+        '9,200,West,45.3,-75.3,',
+        '10,300,Closed,45.4,-75.4,',
+      ].join('\n'),
+    ),
+    (row) => row.stop_name,
+  );
+  const rows = parseCsv(
+    [
+      header,
+      // A new code; a new name.
+      '7,71000,Alone renamed,45.1,-75.1,',
+      // Two descriptions of one stop, the new one first.
+      '8_merged_22,72000,East new,45.2,-75.2,',
+      '8_merged_11,200,East,45.2,-75.2,',
+      // New stops: two with a code of the table, one with its own.
+      '11,100,Other,45.5,-75.5,',
+      '12,200,Third,45.6,-75.6,',
+      '13,73000,New,45.7,-75.7,',
+    ].join('\n'),
+  );
+  const second = buildStops(rows, (row) => row.stop_name, new Set(), first);
+  assert.deepEqual(second.stops, [
+    ['100', 'Alone renamed', 45.1, -75.1, ['7'], ['7']],
+    ['100-11', 'Other', 45.5, -75.5, ['11'], ['11']],
+    ['200-8', 'East', 45.2, -75.2, ['8', '8_merged_22', '8_merged_11'], ['8_merged_11']],
+    // Not in the GTFS any more: as they were.
+    ['200-9', 'West', 45.3, -75.3, ['9'], ['9']],
+    ['200-12', 'Third', 45.6, -75.6, ['12'], ['12']],
+    ['300', 'Closed', 45.4, -75.4, ['10'], ['10']],
+    ['73000', 'New', 45.7, -75.7, ['13'], ['13']],
+  ]);
+  assert.deepEqual(second.shared, { 100: ['100-11'], 200: ['200-8', '200-9', '200-12'] });
+  // The table it starts from is left alone.
+  assert.deepEqual(first.shared, { 200: ['200-8', '200-9'] });
+  // Run again, nothing moves; with other merged ids, the former ones go.
+  const again = (next) => buildStops(next, (row) => row.stop_name, new Set(), second).stops;
+  assert.deepEqual(again(rows), second.stops);
+  const later = again(parseCsv(`${header}\n8_merged_33,72000,East,45.2,-75.2,`));
+  assert.deepEqual(later[2], ['200-8', 'East', 45.2, -75.2, ['8', '8_merged_33'], ['8_merged_33']]);
+});
+
+test('a platform added to a station of the table joins it, whatever its code', () => {
+  const station = [
+    'stop_id,stop_code,stop_name,stop_lat,stop_lon,location_type,parent_station',
+    'S,10001,Terminal,44.1,-63.1,1,',
+    'A,7601,Bay 1,44.11,-63.1,0,S',
+    'B,,Bay 2,44.12,-63.1,0,S',
+    'T,10002,Other terminal,44.5,-63.5,1,',
+    'C,7701,Other bay,44.51,-63.5,0,T',
+    // Two platforms of a parent that has no code.
+    'P,4000,Platform 1,45.1,-75.1,0,U',
+    'Q,4000,Platform 2,45.1,-75.1,0,U',
+  ];
+  const build = (lines, known) =>
+    buildStops(parseCsv(lines.join('\n')), (row) => row.stop_name, new Set(), known);
+  const of = (table) => Object.fromEntries(table.stops.map(([key, , , , ...ids]) => [key, ids]));
+  const first = build(station);
+  assert.deepEqual(of(first), {
+    4000: [['P', 'Q'], ['U']],
+    7601: [['A'], ['A']],
+    7701: [['C'], ['C']],
+    10001: [['S', 'A', 'B'], ['S']],
+    10002: [['T', 'C'], ['T']],
+  });
+  assert.deepEqual(build(station, first), first);
+
+  const second = build(
+    [
+      ...station,
+      // Without a code, with the code of its station, with its own.
+      'D,,Bay 3,44.13,-63.1,0,S',
+      'E,10001,Bay 4,44.14,-63.1,0,S',
+      'F,7605,Bay 5,44.15,-63.1,0,S',
+      // The code of the platforms next to it.
+      'R,4000,Platform 3,45.1,-75.1,0,U',
+      // An entrance is no platform; the code alone does not make a stop a platform.
+      'G,,Entrance,44.16,-63.1,2,S',
+      'H,10001,Far away,46,-60,0,',
+    ],
+    first,
+  );
+  assert.deepEqual(of(second), {
+    4000: [['P', 'Q', 'R'], ['U']],
+    7601: [['A'], ['A']],
+    7605: [['F'], ['F']],
+    7701: [['C'], ['C']],
+    10001: [['S', 'A', 'B', 'D', 'E', 'F'], ['S']],
+    '10001-H': [['H'], ['H']],
+    10002: [['T', 'C'], ['T']],
+  });
+  assert.deepEqual(second.shared, { 10001: ['10001-H'] });
+  assert.equal(second.stops.find(([key]) => key === '10001')[1], 'Terminal');
+
+  // A bay given a code later is a stop too; one moved to the other station leaves the
+  // first; one closed stays, the feed may still name it.
+  const third = of(
+    build(
+      station
+        .filter((line) => !line.startsWith('C,'))
+        .map((line) => line.replace('B,,Bay 2', 'B,7602,Bay 2').replace('0,S', '0,T')),
+      first,
+    ),
+  );
+  assert.deepEqual(third, {
+    4000: [['P', 'Q'], ['U']],
+    7601: [['A'], ['A']],
+    7602: [['B'], ['B']],
+    7701: [['C'], ['C']],
+    10001: [['S'], ['S']],
+    10002: [['C', 'T', 'A', 'B'], ['T']],
+  });
 });
 
 test('the ZIP reader finds a deflated file in an archive', () => {

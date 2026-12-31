@@ -75,8 +75,7 @@ export function stopByCode(code) {
   const value = String(code).trim();
   const found = byCode.get(value);
   if (found) return found;
-  // A code typed without its leading zeros, for a network whose codes have a
-  // fixed length (MiWay, a sister: "477" for 0477). Halifax codes have none.
+  // A code typed without its leading zeros ("477" for MiWay stop 0477).
   const digits = NETWORK.stopCodeDigits;
   if (digits && /^\d+$/.test(value) && value.length < digits) {
     return byCode.get(value.padStart(digits, '0')) ?? null;
@@ -86,28 +85,36 @@ export function stopByCode(code) {
 
 /**
  * The label of a GTFS route_id ("6637" → "50", "13686" → "Canada Line"), or
- * null when the table does not know it.
+ * null when the table does not know it. A network that renumbers its routes at
+ * every service change looks them up first in the table of the day
+ * (`NETWORK.routeLabel`).
  * @param {string | undefined} routeId
  */
 export function routeLabel(routeId) {
   if (routeId === undefined || routeId === null) return null;
   // The id comes from the feed: "constructor" or "toString" is no route.
   const table = loadRoutes();
-  const key = String(routeId);
-  return Object.hasOwn(table, key) ? table[key] : null;
+  const id = String(routeId);
+  return NETWORK.routeLabel?.(id) ?? (Object.hasOwn(table, id) ? table[id] : null);
 }
 
 /**
  * A route as a filter compares it: upper case, without the leading zeros
- * some operators publish ("099" is the 99).
+ * some operators publish ("099" is the 99), unless the network has both
+ * (`NETWORK.keepRouteZeros`: in Rome "05" and "5" are two lines).
  * @param {string} route
  */
 export function normalizeRoute(route) {
-  return String(route ?? '')
-    .trim()
-    .replace(/^0+(?=.)/, '')
-    .toUpperCase();
+  const value = String(route ?? '').trim();
+  return (NETWORK.keepRouteZeros ? value : value.replace(/^0+(?=.)/, '')).toUpperCase();
 }
+
+/**
+ * The route a departure shows: "?" when neither source names it, for a blank would
+ * read as a missing word.
+ * @param {{ route: string }} departure
+ */
+export const shownRoute = (departure) => departure.route || '?';
 
 /**
  * Distance in meters between two points (haversine): enough precision to sort

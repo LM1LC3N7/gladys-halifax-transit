@@ -4,7 +4,8 @@ External integration for [Gladys Assistant](https://gladysassistant.com) that
 brings the buses and the harbour ferries of Halifax (Nova Scotia) into your
 smart home, from the open data of the Halifax Regional Municipality:
 
-- **next bus and ferry departures in real time** for every stop;
+- **next bus and ferry departures in real time** for every stop, completed with
+  the timetable for those the municipality does not announce yet;
 - **status of the two ferries** (Alderney and Woodside), from the service
   alerts.
 
@@ -27,13 +28,13 @@ User documentation: [français](docs/fr.md) · [English](docs/en.md).
 
 ## What you get in Gladys
 
-| Kind                  | Content                                                                                |
-| --------------------- | -------------------------------------------------------------------------------------- |
-| Devices               | one per stop (minutes to wait, route, summary), one for the ferries (status + message) |
-| Dashboard widgets     | departures board, ferry status                                                         |
-| Scene triggers        | departure approaching (1–15 min), ferry disrupted / restored / notice                  |
-| Scene actions         | read the next departures of a stop, read the status of a ferry                         |
-| Configuration buttons | find a stop by name                                                                    |
+| Kind                  | Content                                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| Devices               | one per stop (minutes to wait, route, summary), one for the ferries (status + message)                |
+| Dashboard widgets     | departures board, ferry status                                                                        |
+| Scene triggers        | departure approaching (1–15 min), tracked live or also scheduled, ferry disrupted / restored / notice |
+| Scene actions         | read the next departures of a stop, read the status of a ferry                                        |
+| Configuration buttons | find a stop by name                                                                                   |
 
 Requires Gladys **5.3.0** or later.
 
@@ -53,6 +54,15 @@ Requires Gladys **5.3.0** or later.
   second time with an empty trip descriptor and the trip named only in its
   `trip_properties`: they are one departure, whose route is read from the
   headsign when the feed omits it.
+  The ferries are not in it (10 reads, 2026-12-30 from 19:20 to 23:22): only the
+  timetable has them.
+- **The timetable** completes them (`src/api/board.js`), marked "~": one bus is one
+  departure, paired by trip_id. It comes from
+  [Transitous](https://transitous.org/sources/), one request per watched stop every
+  half hour (48 a day; up to four times that for a rare route filtered at a busy
+  terminal). Not answering, or not covering today: the list is said incomplete, and
+  an empty one unknown, never "no departure". 999 means no departure, neither
+  tracked nor scheduled, in the next 999 minutes.
 - **Ferry status**: the GTFS-Realtime service alerts
   (`gtfs.halifax.ca/realtime/Alert/Alerts.pb`) every 2 minutes. A header
   older than 10 minutes makes every ferry `Unknown`, with the cause as its
@@ -61,19 +71,19 @@ Requires Gladys **5.3.0** or later.
   (no service, reduced service, major delays) or its words ("cancelled",
   "suspended") like a route alert.
 - **Stopped feed**: a TripUpdates header over 30 minutes old fails the read
-  with a message (no stale board). A night without any trip is "no
-  departure", not an error.
+  with a message (no stale board). A night without any trip shows the
+  timetable, not an error.
 - **Withdrawn feeds**: the municipality may remove a data set without
   notice. A 404, a 410, a web page or an error document in place of a feed
   (whatever its Content-Type), a redirect loop, or an open feed refused (401, 403) shows as unknown on the devices after 3 reads (never the last values)
   and the status line says so; the feed is then read again after 5 minutes,
   10, 30, then every hour, until it comes back.
-- **Directions and stop descriptions**: the headsigns of the feed and
-  [Transitous](https://transitous.org/sources/).
+- **Directions and stop descriptions**: the headsigns of the feed and the same timetable, kept for a day.
 - **Politeness**: a User-Agent naming the integration, one read of each feed
   per interval whatever the number of stops, bodies bounded (8 MB), and a
   pause per source after a 429, a 5xx or no answer (1 minute doubling up to
-  6 hours, `Retry-After` kept), saved in `/data/pauses.json`.
+  6 hours, `Retry-After` kept; requests that fail together count once), saved in
+  `/data/pauses.json`.
 
 ## Development
 
@@ -124,9 +134,11 @@ for the architecture and the conventions.
   crests, logos or official marks of the provider; no endorsement implied;
   provided "as is"; data sets may be added, deleted or modified without
   notice).
-- Directions and stop descriptions: [Transitous](https://transitous.org/sources/)
-  (free community service; the integration sends a User-Agent naming it and
-  caches every description for a day).
+- Timetable, directions and stop descriptions:
+  [Transitous](https://transitous.org/sources/) (free community service; the
+  integration sends a User-Agent naming it, keeps a timetable half an hour and a
+  description a day).
+
 - Code: Apache License 2.0. Parts of `src/devices/` are adapted from
   [prohand/gladys-transport-commun-lyonnais](https://github.com/prohand/gladys-transport-commun-lyonnais)
   (Apache-2.0), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
