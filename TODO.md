@@ -231,3 +231,7 @@
 - A failure of about 5 minutes can last 7 for the integration: after an error of the server the
   pauses of `src/api/http.js` are 1, 2, then 4 minutes. The thresholds crossed meanwhile are then
   lost, as before.
+
+## Next patch
+
+Next patch: say in the docs (EN, FR) that after an outage a threshold may start late, and advise {{minutes}} in the message
