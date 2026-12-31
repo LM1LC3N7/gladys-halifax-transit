@@ -89,29 +89,31 @@ from the list, the card says it under the departures.
 - **Ferry status**: the service alerts of the municipality, read every 2
   minutes.
 
-When the server answers with an error, is overloaded (HTTP 429, 5xx) or does
-not answer, the integration leaves it alone for a minute, then 2, 4… up to 6
-hours, or longer if the server asks for it (`Retry-After`, capped at 6
-hours). This pause survives a restart of the integration. One failed read
-changes nothing on the devices; after 3 failed reads in a row (or 5 minutes),
-they show 999 and an empty route (stops), `Unknown` (ferries) and “No data
-right now” in the summary, and the status line of the integration says when
-the next try is, until the next good read. The widgets and the scene actions
-say it too.
+When the server answers with an error, is overloaded (HTTP 429, 5xx) or does not
+answer, the integration leaves it alone for a minute, then 2, 4… up to 6 hours,
+or longer if the server asks for it (`Retry-After`, capped at 6 hours). This
+pause survives a restart of the integration. One failed read changes nothing on
+the devices; after about 3 minutes (3 failed reads in a row at least), they show
+999 and an empty route (stops), `Unknown` (ferries) and “No data right now” in
+the summary, and the status line of the integration says when the next try is,
+until the next good read. A line that went down or came back meanwhile starts
+its scenes at that read. After more than 5 minutes, “Departure approaching” does
+not announce late the thresholds crossed meanwhile. The widgets and the scene
+actions say it too.
 
-**The feeds may be withdrawn.** The municipality may add, delete or modify
-its data sets without notice, or restrict access to them. If a feed
-disappears (HTTP 404 or 410, a web page or an error document served in its
-place, a redirect loop) or is refused (HTTP 401 or 403), the devices show
-999 / `Unknown` after 3 reads, never the last departures, and the status line
-says the feed is gone or refused, with the link to the open data page. The
-integration then reads it again after 5 minutes, 10, 30, then once an hour,
-until it comes back. Watch the updates of this integration then.
+**The feeds may be withdrawn.** The municipality may add, delete or modify its
+data sets without notice, or restrict access to them. If a feed disappears (HTTP
+404 or 410, a web page or an error document served in its place, a redirect
+loop) or is refused (HTTP 401 or 403), the devices show 999 / `Unknown` after
+about 3 minutes, never the last departures, and the status line says the feed is
+gone or refused, with the link to the open data page. The integration then reads
+it again after 5 minutes, 10, 30, then once an hour, until it comes back. Watch
+the updates of this integration then.
 
 **A stopped feed.** If the real-time feed has not been updated for over 30
 minutes, no departure is shown and the stops fail with a message (999 after
-3 reads). At night, a feed without any trip is normal: the stops show the
-timetable.
+about 3 minutes). At night, a feed without any trip is normal: the stops show
+the timetable.
 
 ## Watching other stops (work, school…)
 

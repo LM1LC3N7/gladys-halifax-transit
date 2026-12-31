@@ -75,11 +75,11 @@ Requires Gladys **5.3.0** or later.
 - **Stopped feed**: a TripUpdates header over 30 minutes old fails the read
   with a message (no stale board). A night without any trip shows the
   timetable, not an error.
-- **Withdrawn feeds**: the municipality may remove a data set without
-  notice. A 404, a 410, a web page or an error document in place of a feed
-  (whatever its Content-Type), a redirect loop, or an open feed refused (401, 403) shows as unknown on the devices after 3 reads (never the last values)
-  and the status line says so; the feed is then read again after 5 minutes,
-  10, 30, then every hour, until it comes back.
+- **Withdrawn feeds**: the municipality may remove a data set without notice. A 404, a
+  410, a web page or an error document in place of a feed (whatever its Content-Type), a
+  redirect loop, or an open feed refused (401, 403) shows as unknown on the devices after
+  3 reads and 3 minutes (never the last values) and the status line says so; the feed is
+  then read again after 5 minutes, 10, 30, then every hour, until it comes back.
 - **Directions and stop descriptions**: the headsigns of the feed and the same timetable, kept for a day.
 - **Politeness**: a User-Agent naming the integration, one read of each feed
   per interval whatever the number of stops, bodies bounded (8 MB), and a

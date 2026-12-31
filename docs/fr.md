@@ -97,29 +97,32 @@ Quand il manque quelque chose à la liste, la carte le dit sous les passages.
   toutes les 2 minutes.
 
 Quand le serveur répond par une erreur, est surchargé (HTTP 429, 5xx) ou ne
-répond pas, l’intégration le laisse tranquille une minute, puis 2, 4… jusqu’à
-6 heures, ou plus longtemps si le serveur le demande (`Retry-After`, plafonné
-à 6 heures). Cette pause survit à un redémarrage de l’intégration. Une lecture
-ratée ne change rien aux appareils ; après 3 lectures ratées d’affilée (ou 5
-minutes), ils affichent 999 et une ligne vide (arrêts), `Inconnu` (ferries)
-et « Pas de données pour l’instant » dans le résumé, et la ligne d’état de
-l’intégration dit quand aura lieu le prochain essai, jusqu’à la prochaine
-bonne lecture. Les widgets et les actions de scène le disent aussi.
+répond pas, l’intégration le laisse tranquille une minute, puis 2, 4… jusqu’à 6
+heures, ou plus longtemps si le serveur le demande (`Retry-After`, plafonné à 6
+heures). Cette pause survit à un redémarrage de l’intégration. Une lecture ratée
+ne change rien aux appareils ; après environ 3 minutes (3 lectures ratées de
+suite au moins), ils affichent 999 et une ligne vide (arrêts), `Inconnu`
+(ferries) et « Pas de données pour l’instant » dans le résumé, et la ligne
+d’état de l’intégration dit quand aura lieu le prochain essai, jusqu’à la
+prochaine bonne lecture. Une ligne perturbée ou rétablie entre-temps lance ses
+scènes à cette lecture. Au-delà de 5 minutes, le déclencheur de passage
+n’annonce pas en retard les seuils franchis entre-temps. Les widgets et les
+actions de scène le disent aussi.
 
 **Les flux peuvent être retirés.** La municipalité peut ajouter, supprimer ou
-modifier ses jeux de données sans préavis, ou en restreindre l’accès. Si un
-flux disparaît (HTTP 404 ou 410, une page web ou un document d’erreur servi à
-sa place, une redirection en boucle) ou est refusé (HTTP 401 ou 403), les
-appareils affichent 999 / `Inconnu` après 3 lectures, jamais les derniers
-passages, et la ligne d’état dit que le flux a disparu ou est refusé, avec le
-lien vers la page des données ouvertes. L’intégration le relit ensuite après
-5 minutes, 10, 30, puis une fois par heure, jusqu’à son retour. Surveillez
-alors les mises à jour de cette intégration.
+modifier ses jeux de données sans préavis, ou en restreindre l’accès. Si un flux
+disparaît (HTTP 404 ou 410, une page web ou un document d’erreur servi à sa
+place, une redirection en boucle) ou est refusé (HTTP 401 ou 403), les appareils
+affichent 999 / `Inconnu` après environ 3 minutes, jamais les derniers passages,
+et la ligne d’état dit que le flux a disparu ou est refusé, avec le lien vers la
+page des données ouvertes. L’intégration le relit ensuite après 5 minutes, 10,
+30, puis une fois par heure, jusqu’à son retour. Surveillez alors les mises à
+jour de cette intégration.
 
 **Un flux arrêté.** Si le flux temps réel n’est plus mis à jour depuis plus de
 30 minutes, aucun passage n’est affiché et les arrêts échouent avec un message
-(999 après 3 lectures). La nuit, un flux sans aucun trajet est normal : les
-arrêts affichent les horaires.
+(999 après environ 3 minutes). La nuit, un flux sans aucun trajet est normal :
+les arrêts affichent les horaires.
 
 ## Surveiller d’autres arrêts (travail, école…)
 

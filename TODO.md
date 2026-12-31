@@ -9,13 +9,13 @@
 - **Base**: gladys-london-transit (lot 31, published 0.1.2, the latest of the
   family), itself from gladys-mississauga-transit and gladys-hamilton-transit
   (the neighbour named by the lot): `src/app.js` tested outside `index.js`,
-  `src/devices/outage.js` (unknown states after 3 failures or 5 minutes),
-  empty / headerless / stale alerts never "Normal", growing pause per source
-  after 429/5xx with `Retry-After` (read on 5xx too), bounded bodies,
-  monotonic clock, category `transport`, 30 s floor. Only `src/network.js`,
-  `gtfs/`, the texts, the tests' landmarks and the additions below differ.
-  The template's dead code (camera, light, plug, motion sensor, switch,
-  weather station, its scenes and widgets, their tests) is removed.
+  `src/devices/outage.js` (unknown states after 3 failures and 3 minutes), empty
+  / headerless / stale alerts never "Normal", growing pause per source after
+  429/5xx with `Retry-After` (read on 5xx too), bounded bodies, monotonic clock,
+  category `transport`, 30 s floor. Only `src/network.js`, `gtfs/`, the texts,
+  the tests' landmarks and the additions below differ. The template's dead code
+  (camera, light, plug, motion sensor, switch, weather station, its scenes and
+  widgets, their tests) is removed.
 - **Access and licence re-checked 2026-12-20**: the four feeds (static GTFS,
   TripUpdates, Alerts, VehiclePositions) answer 200 without key, account or
   form, in HTTPS. The Open Government Licence – Halifax v1.0 read in full (hub
@@ -225,3 +225,9 @@
 - Check a ferry alert when one comes, and the ferries in the TripUpdates by
   day (not listed on 2026-12-30 from 19:20 to 23:22, while they ran: 999 in v0.1.1, "~" now).
 - Regenerate `gtfs/` when the next GTFS (after 2027-02-21) adds stops.
+
+## Outage after 3 minutes (2026-12-31)
+
+- A failure of about 5 minutes can last 7 for the integration: after an error of the server the
+  pauses of `src/api/http.js` are 1, 2, then 4 minutes. The thresholds crossed meanwhile are then
+  lost, as before.
