@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-31
+
 ### Fixed
 
 - A short failure of the network no longer empties the devices, nor makes the scenes forget a bus
@@ -115,6 +117,7 @@ the notes of the version's GitHub Release.
   6 hours, `Retry-After` kept), saved in `/data`; bounded response bodies; the
   configuration read again on `connected` until Gladys answers.
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/LM1LC3N7/gladys-halifax-transit/releases/tag/v0.1.1
