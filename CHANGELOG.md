@@ -10,6 +10,8 @@ the notes of the version's GitHub Release.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-31
+
 ### Security
 
 - `ws` 8.23.4 in the lock (GHSA-rx28-c24h-x234, memory exhaustion through retained buffers;
@@ -101,5 +103,6 @@ the notes of the version's GitHub Release.
   6 hours, `Retry-After` kept), saved in `/data`; bounded response bodies; the
   configuration read again on `connected` until Gladys answers.
 
-[Unreleased]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/LM1LC3N7/gladys-halifax-transit/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/LM1LC3N7/gladys-halifax-transit/releases/tag/v0.1.1
